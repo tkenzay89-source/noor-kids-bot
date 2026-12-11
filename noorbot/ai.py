@@ -118,7 +118,8 @@ class AI:
         return (
             f"Sen \"{self.cfg.channel_name}\" YouTube kanalining kontent muharririsan.\n"
             f"Kanal mavzusi: {self.cfg.channel_topic}.\n"
-            f"Video tili: {self.cfg.channel_language}.\n"
+            f"Video tili: {self.cfg.video_language if self.cfg.video_engine == 'omni' else self.cfg.channel_language}. "
+            "Kanal egasiga ko'rinadigan mavzu nomlari o'zbek tilida bo'lsin.\n"
             f"{SAFETY_RULES}"
         )
 
