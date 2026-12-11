@@ -91,8 +91,9 @@ OMNI_SCHEMA = {
 
 CHECK_SCHEMA = {
     "type": "object",
-    "properties": {"ok": {"type": "boolean"}, "issues": {"type": "string"}},
-    "required": ["ok", "issues"],
+    "properties": {"transcript": {"type": "string"}, "ok": {"type": "boolean"},
+                   "issues": {"type": "string"}},
+    "required": ["transcript", "ok", "issues"],
     "additionalProperties": False,
 }
 
@@ -201,7 +202,8 @@ class AI:
             "Return:\n"
             "- narration: all spoken lines in order, max 18 words total, at most 2 lines. Format each line "
             "as 'Speaker: text'. Usually: one short line by ONE on-screen character (e.g. Ali: \"Bismillah!\") "
-            "and one warm narrator line teaching the manner. Arabic phrases in simple Latin letters.\n"
+            "and one warm narrator line teaching the manner. Short simple English words only; Arabic phrases in "
+            "simple Latin letters and never with English endings (no 'Allah's').\n"
             "- video_prompt: a detailed ENGLISH prompt for an AI video model. Include: "
             "'Cute colorful 3D Pixar-style Islamic cartoon for young children, vertical 9:16, about 10 seconds'; "
             "'ONE continuous shot, no scene cuts, no camera jumps' (only slow gentle push-in / pull-out); the setting; "
@@ -217,8 +219,11 @@ class AI:
             "face (facing the camera) so the lips clearly move in sync with every word; the narrator is never lip-synced by any "
             "character; characters who are not speaking keep their mouths closed. If an adult (mom, dad) "
             "appears, they do NOT speak — use the narrator instead.\n"
-            f"  Voices: narrator = warm gentle female voice speaking {lang} with native, natural pronunciation; "
-            f"children = sweet child voices. Say explicitly that all speech is in {lang}; soft cheerful "
+            f"  Voices: narrator = warm gentle female voice, native {lang} speaker (for English: clear standard "
+            "American English), slow, clear diction, every word pronounced correctly; "
+            f"children = sweet child voices, also native {lang} with clear correct pronunciation. Use only "
+            "short, simple, common words that are easy to pronounce. Never add English endings to Arabic words "
+            "(write 'Allah loves it', not 'Allah's love'). Say explicitly that all speech is in {lang}; soft cheerful "
             "background music; 'Bright clean animation, no text or letters on screen.'\n"
             "  Never show prophets, angels or sacred figures; adults (mom, dad) only if needed, modestly dressed.\n"
             f"- title: like '<Lesson in {lang}> <emoji> | Islamic Cartoon for Kids | {brand} #Shorts' "
@@ -239,8 +244,13 @@ class AI:
             "Watch the video and check: (1) every spoken line is voiced by the right speaker; "
             "(2) the lips of the character who speaks move only during their own line, nobody else's lips "
             "move, and narrator lines are not lip-synced by a character; (3) no two voices overlap; "
-            "(4) no jarring scene cuts that confuse who is speaking; (5) speech is clear and in the "
-            "planned language. ok=true only if all pass. issues: short English list of problems."
+            "(4) no jarring scene cuts that confuse who is speaking; (5) transcribe every spoken word and "
+            "compare with the planned lines: no missing, extra, garbled or wrong words; (6) every word is "
+            "pronounced correctly and clearly, like a native speaker of the planned language (no wrong "
+            "stress, swallowed sounds, robotic or foreign accent; Arabic phrases like Bismillah, "
+            "Alhamdulillah, Assalamu alaikum pronounced properly). Be strict on (5) and (6). "
+            "ok=true only if all pass. transcript: what is actually heard. "
+            "issues: short English list of problems (quote mispronounced words)."
         )
         response = await self.gemini.aio.models.generate_content(
             model=self.cfg.gemini_text_model,

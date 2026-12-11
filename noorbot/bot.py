@@ -363,28 +363,34 @@ class NoorBot:
         return video_id
 
     async def _omni_quality(self, script: dict, workdir: Path, path: Path) -> Path:
-        """Kim gapirayotgani aralashib ketgan bo'lsa, videoni bir marta qayta yasaydi."""
-        try:
-            check = await self.ai.check_omni_video(path, script)
-        except Exception:
-            log.exception("Video sifatini tekshirishda xato")
-            return path
-        if check.get("ok"):
-            return path
-        log.info("Sifat tekshiruvi o'tmadi: %s", check.get("issues"))
-        await self.say("🔁 Videoda kim gapirayotgani aralashib ketdi, qayta yasayapman...")
-        retry = dict(script, video_prompt=script["video_prompt"] + "\n\nPrevious attempt had these problems, "
-                     "avoid them strictly: " + str(check.get("issues", ""))[:600])
-        retry_dir = workdir / "retry"
-        try:
-            new_path = await asyncio.to_thread(media.build_omni_video, self.cfg, retry, retry_dir)
-        except Exception:
-            log.exception("Qayta yasashda xato")
-            return path
-        final = workdir / "final.mp4"
-        new_path.replace(final)
-        shutil.rmtree(retry_dir, ignore_errors=True)
-        return final
+        """Kim gapirayotgani yoki talaffuz xato bo'lsa, videoni 2 martagacha qayta yasaydi."""
+        for attempt in range(1, 4):
+            try:
+                check = await self.ai.check_omni_video(path, script)
+            except Exception:
+                log.exception("Video sifatini tekshirishda xato")
+                return path
+            if check.get("ok"):
+                return path
+            issues = str(check.get("issues", ""))[:600]
+            log.info("Sifat tekshiruvi o'tmadi (%d): %s", attempt, issues)
+            if attempt == 3:
+                await self.say(f"⚠️ 3 urinishda ham to'liq toza chiqmadi: <i>{html.escape(issues)}</i>\n"
+                               "Ko'rib chiqing, yoqmasa 🔁 ni bosing.")
+                return path
+            await self.say(f"🔁 Sifat tekshiruvidan o'tmadi ({html.escape(issues[:200])}), qayta yasayapman...")
+            retry = dict(script, video_prompt=script["video_prompt"] + "\n\nPrevious attempt had these "
+                         "problems, avoid them strictly: " + issues)
+            retry_dir = workdir / f"retry{attempt}"
+            try:
+                new_path = await asyncio.to_thread(media.build_omni_video, self.cfg, retry, retry_dir)
+            except Exception:
+                log.exception("Qayta yasashda xato")
+                return path
+            path = workdir / "final.mp4"
+            new_path.replace(path)
+            shutil.rmtree(retry_dir, ignore_errors=True)
+        return path
 
     async def upload(self, video_id: int) -> None:
         vid = self.db.video(video_id)
