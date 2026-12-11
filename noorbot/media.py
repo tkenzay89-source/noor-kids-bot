@@ -55,8 +55,40 @@ def audio_duration(path: Path) -> float:
 
 # ---------------- Ovoz ----------------
 
+_voice_cache: dict[str, str] = {}
+
+
+def pick_voice(cfg: Config) -> str:
+    """ELEVENLABS_VOICE_ID berilmasa, akkauntdagi ovozlardan mehribon ayol ovozini tanlaydi."""
+    if cfg.elevenlabs_voice_id:
+        return cfg.elevenlabs_voice_id
+    if "id" in _voice_cache:
+        return _voice_cache["id"]
+    resp = httpx.get("https://api.elevenlabs.io/v1/voices",
+                     headers={"xi-api-key": cfg.elevenlabs_api_key}, timeout=60)
+    resp.raise_for_status()
+    voices = resp.json().get("voices", [])
+    if not voices:
+        raise RuntimeError("ElevenLabs akkauntida ovoz topilmadi")
+
+    def score(v: dict) -> int:
+        labels = {k: str(val).lower() for k, val in (v.get("labels") or {}).items()}
+        name = v.get("name", "").lower()
+        return (
+            (3 if labels.get("gender") == "female" else 0)
+            + (2 if any(w in " ".join(labels.values()) for w in ("warm", "soft", "calm", "friendly")) else 0)
+            + (2 if name.startswith(("sarah", "rachel", "matilda", "alice", "lily")) else 0)
+            + (1 if v.get("category") == "premade" else 0)
+        )
+
+    best = max(voices, key=score)
+    log.info("ElevenLabs ovozi tanlandi: %s (%s)", best.get("name"), best["voice_id"])
+    _voice_cache["id"] = best["voice_id"]
+    return best["voice_id"]
+
+
 def tts(cfg: Config, text: str, out: Path) -> Path:
-    url = f"https://api.elevenlabs.io/v1/text-to-speech/{cfg.elevenlabs_voice_id}"
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{pick_voice(cfg)}"
     resp = httpx.post(
         url,
         params={"output_format": "mp3_44100_128"},

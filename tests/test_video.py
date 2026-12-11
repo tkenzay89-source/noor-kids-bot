@@ -27,6 +27,7 @@ def main() -> None:
         channel_language="uz", channel_topic="t", timezone=ZoneInfo("Asia/Tashkent"),
         privacy_status="private", upload_mode="manual", made_for_kids=True, data_dir=tmp,
         youtube_token_file=tmp / "t.json", background_music=None,
+        google_client_secret="", auto_default=False,
     )
     script = {"title": "Test #shorts", "scenes": [
         {"narration": "Bilasizmi, ovqatdan oldin nima deymiz?", "caption": "Ovqatdan oldin nima deymiz?", "image_prompt": "x"},

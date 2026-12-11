@@ -16,13 +16,15 @@ from telegram.ext import (
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
+    MessageHandler,
+    filters,
 )
 
 from . import media
 from .ai import AI, AIError
 from .config import Config, load_config
 from .db import DB
-from .youtube import YouTube
+from .youtube import YouTube, oauth_exchange, oauth_url
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +39,7 @@ HELP = """<b>Noor Kids boshqaruv boti</b> 🌙
 /times 09:00 18:00 — har kuni shu vaqtlarda navbatdan bittadan video joylanadi
 /times — hozirgi vaqtlarni ko'rish
 /auto on|off — navbat bo'sh qolsa, bot o'zi mavzu tanlab video yasab joylaydi
+/youtube — YouTube kanalini ulash
 
 <b>Hisobot</b>
 /stats — kanal hozirgi holati
@@ -53,6 +56,7 @@ class NoorBot:
         self.ai = AI(cfg)
         self.yt = YouTube(cfg)
         self.gen_lock = asyncio.Lock()
+        self.tasks: set[asyncio.Task] = set()
         self.app = Application.builder().token(cfg.telegram_token).build()
         # /id hammaga ochiq: egasi o'z raqamini bilib olishi uchun.
         self.app.add_handler(CommandHandler("id", self.cmd_id))
@@ -60,13 +64,26 @@ class NoorBot:
             ("start", self.cmd_help), ("help", self.cmd_help), ("ideas", self.cmd_ideas),
             ("make", self.cmd_make), ("queue", self.cmd_queue), ("times", self.cmd_times),
             ("auto", self.cmd_auto), ("stats", self.cmd_stats), ("report", self.cmd_report),
+            ("youtube", self.cmd_youtube),
         ]:
             self.app.add_handler(CommandHandler(name, self._owner_only(fn)))
+        self.app.add_handler(MessageHandler(
+            filters.TEXT & filters.Regex(r"^https?://localhost"), self._owner_only(self.on_oauth_reply)))
         self.app.add_handler(CallbackQueryHandler(self.on_button))
         self.app.add_error_handler(self.on_error)
         self.app.post_init = self._post_init
 
     # ---------------- yordamchi ----------------
+    def spawn(self, coro) -> None:
+        """Uzoq ishni fonda boshlaydi (bir martalik rejimda drain() kutib oladi)."""
+        task = asyncio.get_running_loop().create_task(coro)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def drain(self) -> None:
+        while self.tasks:
+            await asyncio.gather(*list(self.tasks), return_exceptions=True)
+
     @property
     def owner_id(self) -> int:
         return self.cfg.owner_id or int(self.db.get("owner_id", 0) or 0)
@@ -147,7 +164,7 @@ class NoorBot:
         if not topic:
             await update.message.reply_text("Mavzuni yozing. Masalan: /make Ovqatdan oldin Bismillah")
             return
-        self.app.create_task(self.generate(topic))
+        self.spawn(self.generate(topic))
 
     async def cmd_queue(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         q, d = self.db.queue(), self.db.drafts()
@@ -184,7 +201,7 @@ class NoorBot:
     async def cmd_auto(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if ctx.args and ctx.args[0].lower() in ("on", "off"):
             self.db.set("auto", ctx.args[0].lower() == "on")
-        state = "yoqilgan ✅" if self.db.get("auto", False) else "o'chirilgan ⏸"
+        state = "yoqilgan ✅" if self.db.get("auto", self.cfg.auto_default) else "o'chirilgan ⏸"
         await update.message.reply_text(
             f"Avtomatik rejim {state}.\nYoqilganda navbat bo'sh bo'lsa, bot o'zi mavzu tanlab, "
             "video yasab, sizga ko'rsatmasdan joylaydi. Tavsiya: avval bir necha videoni "
@@ -197,6 +214,30 @@ class NoorBot:
             f"👥 Obunachilar: {ch['subscribers']:,}\n"
             f"👁 Ko'rishlar: {ch['views']:,}\n🎞 Videolar: {ch['videos']}")
 
+    async def cmd_youtube(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.cfg.google_client_secret:
+            await update.message.reply_text(
+                "GOOGLE_CLIENT_SECRET_JSON sozlanmagan. Google Cloud'dagi client JSON'ni sozlamalarga qo'shing.")
+            return
+        url = oauth_url(self.cfg)
+        await update.message.reply_html(
+            "1) Shu havolani oching va Noor Kids kanali akkauntini tanlang, hamma joyda ruxsat bering:\n"
+            f"<a href=\"{html.escape(url)}\">YouTube'ni ulash</a>\n\n"
+            "2) Oxirida sahifa ochilmaydi (bu normal). Brauzerning manzil satridagi "
+            "<code>http://localhost...</code> havolani to'liq nusxalab, shu yerga yuboring.")
+
+    async def on_oauth_reply(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        try:
+            await asyncio.to_thread(oauth_exchange, self.cfg, update.message.text.strip())
+            ch = await asyncio.to_thread(self.yt.channel)
+        except Exception as exc:
+            log.exception("YouTube ulashda xato")
+            await update.message.reply_html(
+                f"❌ Ulanmadi: <code>{html.escape(str(exc)[:300])}</code>\n/youtube ni qaytadan bosing.")
+            return
+        await update.message.reply_html(
+            f"✅ YouTube ulandi: <b>{html.escape(ch['title'])}</b> ({ch['subscribers']} obunachi)")
+
     async def cmd_report(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("📊 Hisobot tayyorlanmoqda...")
         await self.send_report()
@@ -205,30 +246,48 @@ class NoorBot:
     async def on_button(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         q = update.callback_query
         if update.effective_user.id != self.owner_id:
-            await q.answer("Ruxsat yo'q", show_alert=True)
             return
-        await q.answer()
+        try:
+            await q.answer()  # 15 daqiqadan eski tugma bosilishida xato beradi, e'tibor bermaymiz
+        except Exception:
+            pass
         action, _, arg = q.data.partition(":")
         if action == "make":
             idea = self.db.idea(int(arg))
             if idea:
                 self.db.mark_idea_used(idea["id"])
-                self.app.create_task(self.generate(idea["topic"]))
+                self.spawn(self.generate(idea["topic"]))
             return
         vid = self.db.video(int(arg))
         if not vid:
             return
         if action == "q":
             self.db.set_video_status(vid["id"], "queued")
-            await q.edit_message_reply_markup(None)
+            await self._drop_buttons(q)
             await self.say(f"📥 #{vid['id']} navbatga qo'shildi. Navbatda: {len(self.db.queue())} ta.")
         elif action == "now":
-            await q.edit_message_reply_markup(None)
+            await self._drop_buttons(q)
             await self.upload(vid["id"])
         elif action == "del":
             self.db.set_video_status(vid["id"], "deleted")
-            await q.edit_message_reply_markup(None)
+            await self._drop_buttons(q)
+            self._cleanup(vid)
             await self.say(f"🗑 #{vid['id']} bekor qilindi.")
+
+    @staticmethod
+    async def _drop_buttons(q) -> None:
+        try:
+            await q.edit_message_reply_markup(None)
+        except Exception:
+            pass
+
+    def _cleanup(self, vid) -> None:
+        """Joylangan videoning fayllarini o'chiradi: saqlanadigan holat kichik bo'lsin."""
+        folder = Path(vid["path"]).parent
+        if folder.is_dir() and folder.parent == self.cfg.videos_dir:
+            for f in folder.iterdir():
+                f.unlink(missing_ok=True)
+            folder.rmdir()
 
     # ---------------- asosiy jarayonlar ----------------
     async def generate(self, topic: str, auto_queue: bool = False) -> int | None:
@@ -288,6 +347,7 @@ class NoorBot:
             return
         self.db.set_video_status(video_id, "uploaded", youtube_id=yt_id,
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        self._cleanup(vid)
         await self.say(f"✅ Joylandi: https://youtube.com/shorts/{yt_id}")
 
     async def send_for_manual_upload(self, vid) -> None:
@@ -305,6 +365,7 @@ class NoorBot:
                        "Auditoriya: <b>Ha, bolalar uchun</b> ni tanlang.")
         self.db.set_video_status(vid["id"], "uploaded",
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        self._cleanup(vid)
 
     async def job_post(self, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         queue = self.db.queue()
@@ -314,7 +375,7 @@ class NoorBot:
             if left <= 1:
                 await self.say(f"ℹ️ Navbatda {left} ta video qoldi. /ideas bilan yangilarini yasang.")
             return
-        if not self.db.get("auto", False):
+        if not self.db.get("auto", self.cfg.auto_default):
             await self.say("⚠️ Joylash vaqti keldi, lekin navbat bo'sh. /ideas yoki /make ishlating.")
             return
         idea = self.db.next_unused_idea()
