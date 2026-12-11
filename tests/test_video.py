@@ -21,7 +21,8 @@ def main() -> None:
     cfg = Config(
         telegram_token="x", owner_id=1, llm_provider="gemini", anthropic_api_key="",
         claude_model="x", gemini_api_key="", gemini_text_model="x", gemini_image_model="x",
-        image_provider="none", video_seconds="10-15",
+        image_provider="none", video_seconds="10-15", video_engine="slides",
+        omni_model="x", omni_resolution="720p", video_language="English", brand="Nurli Bolajon",
         elevenlabs_api_key="x", elevenlabs_voice_id="x", elevenlabs_model="x",
         openai_api_key="", openai_image_model="x", channel_name="Noor Kids",
         channel_language="uz", channel_topic="t", timezone=ZoneInfo("Asia/Tashkent"),

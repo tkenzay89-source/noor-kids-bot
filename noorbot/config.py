@@ -50,6 +50,11 @@ class Config:
     background_music: Path | None
     google_client_secret: str  # client_secret JSON matni (Telegram orqali YouTube ulash uchun)
     video_seconds: str
+    video_engine: str  # "omni": Gemini Omni haqiqiy multfilm; "slides": rasm + ovoz montaji
+    omni_model: str
+    omni_resolution: str
+    video_language: str
+    brand: str
     auto_default: bool
     default_post_times: list[str] = field(default_factory=list)
 
@@ -93,7 +98,7 @@ def load_config() -> Config:
         gemini_text_model=_opt("GEMINI_TEXT_MODEL", "gemini-3.8-flash"),
         gemini_image_model=_opt("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image"),
         image_provider=image,
-        elevenlabs_api_key=_req("ELEVENLABS_API_KEY"),
+        elevenlabs_api_key=_opt("ELEVENLABS_API_KEY"),
         elevenlabs_voice_id=_opt("ELEVENLABS_VOICE_ID"),
         elevenlabs_model=_opt("ELEVENLABS_MODEL", "eleven_v3"),
         openai_api_key=openai_key,
@@ -115,6 +120,11 @@ def load_config() -> Config:
         background_music=Path(music) if music else None,
         google_client_secret=_opt("GOOGLE_CLIENT_SECRET_JSON"),
         video_seconds=_opt("VIDEO_SECONDS", "10-15"),
+        video_engine=_opt("VIDEO_ENGINE", "omni").lower(),
+        omni_model=_opt("OMNI_MODEL", "gemini-omni-1.1-flash"),
+        omni_resolution=_opt("OMNI_RESOLUTION", "720p"),
+        video_language=_opt("VIDEO_LANGUAGE", "English"),
+        brand=_opt("BRAND", "Nurli Bolajon"),
         auto_default=_opt("AUTO_MODE", "true").lower() in ("1", "true", "yes", "ha", "on"),
         default_post_times=[t for t in _opt("POST_TIMES", "09:00,18:00").split(",") if t.strip()],
     )

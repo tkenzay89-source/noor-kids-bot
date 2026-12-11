@@ -75,6 +75,19 @@ SCRIPT_SCHEMA = {
     "additionalProperties": False,
 }
 
+OMNI_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "description": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "narration": {"type": "string"},
+        "video_prompt": {"type": "string"},
+    },
+    "required": ["title", "description", "tags", "narration", "video_prompt"],
+    "additionalProperties": False,
+}
+
 ADVICE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -168,6 +181,35 @@ class AI:
         )
         data = await self._json(prompt, IDEAS_SCHEMA)
         return data["ideas"][:count]
+
+    async def write_omni_script(self, topic: str) -> dict:
+        """Gemini Omni uchun bitta 10 soniyalik multfilm sahnasi."""
+        lang = self.cfg.video_language
+        brand = self.cfg.brand
+        prompt = (
+            f"Topic: {topic}\n\n"
+            f"Write ONE ~10-second vertical YouTube Short (Islamic cartoon for kids) in {lang}.\n"
+            "Return:\n"
+            "- narration: what is spoken, max 18 words total: one warm narrator line teaching the manner, "
+            "and optionally one short line said by a child character (e.g. \"Bismillah!\", "
+            "\"Assalamu alaikum!\"). Arabic phrases in simple Latin letters.\n"
+            "- video_prompt: a detailed ENGLISH prompt for an AI video model. Include: "
+            "'Cute colorful 3D Pixar-style Islamic cartoon for young children, vertical 9:16, about 10 seconds'; "
+            "the setting; what happens second by second (a small everyday situation, the correct manner, "
+            "a happy ending); the characters <IMAGE_REF_0> (Ali, 6-year-old Muslim boy, white kufi, "
+            "light green thobe) and/or <IMAGE_REF_1> (Zahro, 5-year-old girl, soft pink hijab) — refer to "
+            "them exactly with these tags and say 'keep their look identical to the reference'; "
+            f"the exact spoken lines in quotes and who says them (narrator: warm gentle female voice in {lang}; "
+            "children: sweet child voices); soft cheerful background music; "
+            "'Bright clean animation, smooth camera, no text or letters on screen.'\n"
+            "  Never show prophets, angels or sacred figures; adults (mom, dad) only if needed, modestly dressed.\n"
+            f"- title: like '<Lesson> <emoji> | Islamic Cartoon for Kids | {brand} #Shorts' (max 90 chars), "
+            f"in {lang}.\n"
+            f"- description: 1-2 sentences in {lang} + hashtags #{brand.replace(' ', '')} #MuslimKids "
+            "#IslamicCartoon #IslamForKids #KidsShorts.\n"
+            "- tags: 8-12 keywords."
+        )
+        return await self._json(prompt, OMNI_SCHEMA, effort="high")
 
     async def write_script(self, topic: str) -> dict:
         prompt = (

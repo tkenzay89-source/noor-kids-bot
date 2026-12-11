@@ -4,8 +4,9 @@ Telegram orqali boshqariladigan AI yordamchi. U **Noor Kids** YouTube kanali uch
 muslim va muslima bolajonlarga shar'iy odob-axloqni o'rgatadigan **10-15 soniyalik** Shorts tayyorlaydi:
 
 1. **Mavzu topadi**: kanalga mos, takrorlanmaydigan Shorts g'oyalarini beradi.
-2. **Shorts video yasaydi**: ssenariyni Gemini (yoki Claude) yozadi, ovozni ElevenLabs beradi, rasmlarni Gemini chizadi
-   (har videoda bir xil qahramonlar: Ali va Zahro), ffmpeg 9:16 vertikal video qilib yig'adi.
+2. **Shorts video yasaydi**: ssenariyni Gemini yozadi, **Gemini Omni Flash** ovozli, harakatli 3D multfilm yaratadi
+   (9:16, ~10 soniya, har videoda bir xil qahramonlar: Ali va Zahro). Zaxira rejim (`VIDEO_ENGINE=slides`):
+   rasmlar + ElevenLabs ovozi.
 3. **Siz belgilagan vaqtda YouTube'ga joylaydi** (masalan, har kuni 09:00 va 18:00 da).
 4. **Har yakshanba hisobot yuboradi**: obunachilar, ko'rishlar, layk, izohlar, o'tgan haftaga solishtirish va kanalni o'stirish bo'yicha takliflar.
 

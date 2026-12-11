@@ -308,15 +308,18 @@ class NoorBot:
             await self.say("⏳ Oldingi video hali tayyorlanmoqda, tugagach boshlayman...")
         async with self.gen_lock:
             await self.say(f"🎬 Video tayyorlanmoqda: <b>{html.escape(topic)}</b>\n"
-                           "(ssenariy → ovoz → rasmlar → montaj, 1-3 daqiqa)")
+                           "(ssenariy → multfilm, 1-3 daqiqa)")
             try:
-                script = await self.ai.write_script(topic)
+                omni = self.cfg.video_engine == "omni"
+                script = await (self.ai.write_omni_script(topic) if omni
+                                else self.ai.write_script(topic))
                 stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
                 workdir = self.cfg.videos_dir / stamp
                 workdir.mkdir(parents=True, exist_ok=True)
                 (workdir / "script.json").write_text(
                     json.dumps(script, ensure_ascii=False, indent=2))
-                path = await asyncio.to_thread(media.build_video, self.cfg, script, workdir)
+                builder = media.build_omni_video if omni else media.build_video
+                path = await asyncio.to_thread(builder, self.cfg, script, workdir)
             except AIError as exc:
                 await self.say(f"⚠️ {html.escape(str(exc))}")
                 return None
