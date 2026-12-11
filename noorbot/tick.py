@@ -44,6 +44,9 @@ async def run() -> None:
                                             allowed_updates=Update.ALL_TYPES)
         log.info("Yangi xabarlar: %d", len(updates))
         for upd in updates:
+            msg = upd.effective_message
+            log.info("Xabar: turi=%s, matn=%r", "tugma" if upd.callback_query else "xabar",
+                     (msg.text or "")[:20] if msg and not upd.callback_query else "")
             bot.db.set("tg_offset", upd.update_id + 1)
             await app.process_update(upd)
         await bot.drain()
