@@ -1,1 +1,151 @@
-# noor-kids-bot
+# Noor Kids bot 🌙
+
+Telegram orqali boshqariladigan AI yordamchi. U **Noor Kids** YouTube kanali uchun:
+
+1. **Mavzu topadi**: kanalga mos, takrorlanmaydigan Shorts g'oyalarini beradi.
+2. **Shorts video yasaydi**: ssenariyni Claude yozadi, ovozni ElevenLabs beradi, rasmlarni AI chizadi, ffmpeg 9:16 vertikal video qilib yig'adi.
+3. **Siz belgilagan vaqtda YouTube'ga joylaydi** (masalan, har kuni 09:00 va 18:00 da).
+4. **Har yakshanba hisobot yuboradi**: obunachilar, ko'rishlar, layk, izohlar, o'tgan haftaga solishtirish va kanalni o'stirish bo'yicha takliflar.
+
+Bot faqat sizga (egasiga) javob beradi, boshqa odamlar undan foydalana olmaydi.
+
+---
+
+## Bot buyruqlari
+
+| Buyruq | Nima qiladi |
+|---|---|
+| `/ideas` yoki `/ideas 8` | Yangi mavzular. Har birining tagida "🎬 Video yasash" tugmasi bor |
+| `/make Ovqatdan oldin Bismillah` | Shu mavzuda video yasaydi |
+| `/queue` | Navbatdagi va tasdiq kutayotgan videolar |
+| `/times 09:00 18:00` | Har kuni joylash vaqtlari (`/times off` o'chiradi) |
+| `/auto on` / `/auto off` | Navbat bo'sh bo'lsa, bot o'zi video yasab joylaydi |
+| `/stats` | Kanalning hozirgi holati |
+| `/report` | Haftalik hisobotni hozir olish |
+
+**Ish tartibi:** video tayyor bo'lgach, bot uni sizga Telegram'da yuboradi va 3 ta tugma chiqadi:
+✅ **Navbatga** (belgilangan vaqtda joylanadi), 🚀 **Hozir joylash**, ❌ **O'chirish**.
+Shunday qilib, har bir videoni joylashdan oldin ko'rib chiqasiz.
+
+---
+
+## Siz nima qilishingiz kerak (bir martalik sozlash)
+
+### 1. Kalitlarni oling
+
+| Nima | Qayerdan | Majburiymi |
+|---|---|---|
+| Telegram bot token | @BotFather (✅ qilingan) | ha |
+| Telegram ID raqamingiz | @userinfobot ga `/start` yozing | ha |
+| Claude API kaliti | [console.anthropic.com](https://console.anthropic.com) → API Keys (balansga pul qo'ying) | ha |
+| ElevenLabs kaliti va ovoz ID | [elevenlabs.io](https://elevenlabs.io) → API Keys; Voice Library'dan bolalarga yoqadigan ovoz tanlab, ID sini oling | ha |
+| OpenAI kaliti (rasm uchun) | [platform.openai.com](https://platform.openai.com) → API keys | yo'q, lekin tavsiya. Bo'lmasa, rasm o'rniga rangli fon chiqadi |
+| Google OAuth `client_secret.json` | Google Cloud → APIs & Services → Credentials → Desktop client → Download JSON (✅ client yaratilgan) | ha |
+
+Google Cloud'da **YouTube Data API v3** va **YouTube Analytics API** yoqilgan bo'lishi kerak (APIs & Services → Library).
+
+### 2. YouTube'ga ruxsat (token) oling — o'z kompyuteringizda
+
+```bash
+git clone https://github.com/tkenzay89-source/noor-kids-bot.git
+cd noor-kids-bot
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python scripts/get_youtube_token.py client_secret.json
+```
+
+Brauzer ochiladi: Noor Kids kanali bor Google akkauntni tanlang va ruxsat bering
+("Google hasn't verified this app" chiqsa: **Advanced → Go to noor-kids-bot**).
+Natijada `data/youtube_token.json` paydo bo'ladi. Uni hech kimga bermang.
+
+### 3. Server (VPS) oling
+
+Ubuntu 22.04/24.04, kamida **1 vCPU, 2 GB RAM, 20 GB disk** yetarli (oyiga ~5$).
+
+### 4. Serverga o'rnating (Docker bilan, eng oson yo'l)
+
+```bash
+# serverda
+sudo apt update && sudo apt install -y docker.io docker-compose-v2 git
+git clone https://github.com/tkenzay89-source/noor-kids-bot.git
+cd noor-kids-bot
+cp .env.example .env
+nano .env            # kalitlarni yozing
+mkdir -p data
+```
+
+Kompyuteringizdan tokenni serverga ko'chiring:
+
+```bash
+scp data/youtube_token.json root@SERVER_IP:~/noor-kids-bot/data/
+```
+
+Ishga tushiring:
+
+```bash
+sudo docker compose up -d --build
+sudo docker compose logs -f      # loglarni ko'rish (Ctrl+C bilan chiqish)
+```
+
+Telegram'da botga `/start` yozing. "✅ Bot ishga tushdi" xabari kelsa, hammasi joyida.
+
+Yangilash: `git pull && sudo docker compose up -d --build`
+
+### Docker'siz (systemd bilan)
+
+```bash
+sudo apt install -y python3-venv ffmpeg fonts-dejavu-core git
+sudo useradd -r -m -d /opt/noor-kids-bot noorbot
+sudo -u noorbot git clone https://github.com/tkenzay89-source/noor-kids-bot.git /opt/noor-kids-bot
+cd /opt/noor-kids-bot
+sudo -u noorbot python3 -m venv .venv
+sudo -u noorbot .venv/bin/pip install -r requirements.txt
+sudo -u noorbot cp .env.example .env && sudo -u noorbot nano .env
+# data/youtube_token.json ni /opt/noor-kids-bot/data/ ga ko'chiring
+sudo cp deploy/noorbot.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now noorbot
+journalctl -u noorbot -f
+```
+
+---
+
+## Muhim eslatmalar ⚠️
+
+- **Videolar avval "private" bo'lib yuklanadi.** Google tekshiruvidan o'tmagan (unverified) ilova orqali
+  yuklangan videolarni YouTube avtomatik yopiq qiladi. Yechim: Google'ning
+  [YouTube API Services audit formasini](https://support.google.com/youtube/contact/yt_api_form) to'ldiring.
+  Tasdiqlanguncha videolarni YouTube Studio'da qo'lda "Public" qilasiz (bir tugma).
+- **Kunlik limit:** YouTube API standart kvotasi kuniga ~6 ta video yuklashga yetadi. Kuniga 1-3 ta Shorts uchun bemalol.
+- **Bolalar uchun:** videolar "Made for kids" deb belgilanadi (`MADE_FOR_KIDS=true`). Bunda izohlar yopiladi va
+  hisobotda izohlar 0 bo'lishi normal. AI ishlatilgani ham YouTube'ga ochiq bildiriladi.
+- **Diniy to'g'rilik:** ssenariy yozishda Claude'ga payg'ambarlar va farishtalarni tasvirlamaslik, faqat ishonchli
+  manbalarga tayanish buyurilgan. Shunga qaramay, har bir videoni joylashdan oldin ko'rib chiqing,
+  ayniqsa oyat va duolarni. `/auto on` ni faqat bunga ishonch hosil qilgandan keyin yoqing.
+- **Kanal mavzusi va tili** `.env` dagi `CHANNEL_TOPIC` va `CHANNEL_LANGUAGE` da. Xohlasangiz o'zgartiring.
+- **Fon musiqasi:** `data/music.mp3` qo'yib, `.env` da `BACKGROUND_MUSIC=/app/data/music.mp3` yozing
+  (Docker'siz: `data/music.mp3`). Juda past ovozda qo'shiladi.
+
+## Taxminiy xarajat (1 ta video)
+
+- Claude: bir necha sent
+- ElevenLabs: ~40 soniya matn (Starter tarifi oyiga ~30 ta videoga yetadi)
+- OpenAI rasm: 5-7 ta rasm, sifatga qarab ~0,1–1$
+- Server: oyiga ~5$
+
+## Tekshirish (kalitlarsiz)
+
+```bash
+python -m tests.test_video   # ovoz va rasm o'rniga sinov fayllari bilan video yig'adi
+```
+
+## Tuzilishi
+
+```
+noorbot/
+  bot.py      – Telegram buyruqlari, jadval (har kungi joylash, haftalik hisobot)
+  ai.py       – Claude: mavzular, ssenariy, haftalik tahlil
+  media.py    – ElevenLabs ovoz, rasm, ffmpeg montaj (1080x1920)
+  youtube.py  – yuklash, kanal statistikasi, Analytics
+  db.py       – SQLite (data/noorbot.sqlite3)
+scripts/get_youtube_token.py – bir martalik YouTube ruxsati
+```

@@ -1,0 +1,43 @@
+"""API kalitlarisiz video yig'ishni tekshiradi: python -m tests.test_video"""
+import subprocess
+import tempfile
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from noorbot import media
+from noorbot.config import Config
+
+
+def fake_tts(cfg, text, out: Path) -> Path:
+    dur = max(1.5, len(text) / 15)
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=frequency=440:duration={dur}",
+                    str(out)], capture_output=True, check=True)
+    return out
+
+
+def main() -> None:
+    media.tts = fake_tts
+    tmp = Path(tempfile.mkdtemp())
+    cfg = Config(
+        telegram_token="x", owner_id=1, anthropic_api_key="x", claude_model="x",
+        elevenlabs_api_key="x", elevenlabs_voice_id="x", elevenlabs_model="x",
+        openai_api_key="", openai_image_model="x", channel_name="Noor Kids",
+        channel_language="uz", channel_topic="t", timezone=ZoneInfo("Asia/Tashkent"),
+        privacy_status="private", made_for_kids=True, data_dir=tmp,
+        youtube_token_file=tmp / "t.json", background_music=None,
+    )
+    script = {"title": "Test #shorts", "scenes": [
+        {"narration": "Bilasizmi, ovqatdan oldin nima deymiz?", "caption": "Ovqatdan oldin nima deymiz?", "image_prompt": "x"},
+        {"narration": "Bismillah deymiz!", "caption": "Bismillah!", "image_prompt": "x"},
+        {"narration": "Obuna bo'ling!", "caption": "Obuna bo'ling", "image_prompt": "x"},
+    ]}
+    out = media.build_video(cfg, script, tmp / "v")
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                            "stream=codec_type,width,height:format=duration", "-of", "csv=p=0",
+                            str(out)], capture_output=True, text=True).stdout
+    print(out, "\n", probe)
+    assert "1080,1920" in probe
+
+
+if __name__ == "__main__":
+    main()
