@@ -16,7 +16,6 @@ from telegram.ext import (
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
-    filters,
 )
 
 from . import media
@@ -57,20 +56,38 @@ class NoorBot:
         self.app = Application.builder().token(cfg.telegram_token).build()
         # /id hammaga ochiq: egasi o'z raqamini bilib olishi uchun.
         self.app.add_handler(CommandHandler("id", self.cmd_id))
-        owner = filters.User(user_id=cfg.owner_id) if cfg.owner_id else filters.User(user_id=[])
         for name, fn in [
             ("start", self.cmd_help), ("help", self.cmd_help), ("ideas", self.cmd_ideas),
             ("make", self.cmd_make), ("queue", self.cmd_queue), ("times", self.cmd_times),
             ("auto", self.cmd_auto), ("stats", self.cmd_stats), ("report", self.cmd_report),
         ]:
-            self.app.add_handler(CommandHandler(name, fn, filters=owner))
+            self.app.add_handler(CommandHandler(name, self._owner_only(fn)))
         self.app.add_handler(CallbackQueryHandler(self.on_button))
         self.app.add_error_handler(self.on_error)
         self.app.post_init = self._post_init
 
     # ---------------- yordamchi ----------------
+    @property
+    def owner_id(self) -> int:
+        return self.cfg.owner_id or int(self.db.get("owner_id", 0) or 0)
+
+    def _owner_only(self, fn):
+        async def wrapper(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+            uid = update.effective_user.id if update.effective_user else 0
+            if not self.owner_id and fn == self.cmd_help:
+                # TELEGRAM_OWNER_ID berilmagan: birinchi /start yozgan odam egasi bo'ladi.
+                self.db.set("owner_id", uid)
+                log.warning("Bot egasi sifatida %s saqlandi", uid)
+                await update.message.reply_html(
+                    f"🔐 Siz bot egasi sifatida saqlandingiz (ID: <code>{uid}</code>). "
+                    "Endi bot faqat sizga javob beradi.")
+            if uid != self.owner_id:
+                return
+            await fn(update, ctx)
+        return wrapper
+
     async def say(self, text: str, **kw) -> None:
-        await self.app.bot.send_message(self.cfg.owner_id, text, parse_mode=ParseMode.HTML,
+        await self.app.bot.send_message(self.owner_id, text, parse_mode=ParseMode.HTML,
                                         disable_web_page_preview=True, **kw)
 
     def post_times(self) -> list[str]:
@@ -95,20 +112,17 @@ class NoorBot:
             ("times", "Joylash vaqtlari"), ("auto", "Avtomatik rejim"),
             ("stats", "Kanal holati"), ("report", "Haftalik hisobot"), ("help", "Yordam"),
         ])
-        if self.cfg.owner_id:
+        if self.owner_id:
             await self.say("✅ Bot ishga tushdi. /help — buyruqlar ro'yxati.")
         else:
-            log.warning("TELEGRAM_OWNER_ID bo'sh: botga /id yozib raqamingizni bilib oling.")
+            log.warning("Egasi hali yo'q: Telegram'da botga /start yozing.")
 
     # ---------------- buyruqlar ----------------
     async def cmd_id(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         uid = update.effective_user.id
-        if self.cfg.owner_id and uid != self.cfg.owner_id:
+        if self.owner_id and uid != self.owner_id:
             return
-        await update.message.reply_html(
-            f"Sizning Telegram ID raqamingiz: <code>{uid}</code>\n"
-            + ("" if self.cfg.owner_id else
-               "Uni sozlamalarga TELEGRAM_OWNER_ID sifatida yozing, so'ng bot faqat sizga javob beradi."))
+        await update.message.reply_html(f"Sizning Telegram ID raqamingiz: <code>{uid}</code>")
 
     async def cmd_help(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_html(HELP)
@@ -190,7 +204,7 @@ class NoorBot:
     # ---------------- tugmalar ----------------
     async def on_button(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         q = update.callback_query
-        if update.effective_user.id != self.cfg.owner_id:
+        if update.effective_user.id != self.owner_id:
             await q.answer("Ruxsat yo'q", show_alert=True)
             return
         await q.answer()
@@ -250,7 +264,7 @@ class NoorBot:
                    f"{html.escape(script['description'][:700])}")
         with open(path, "rb") as f:
             await self.app.bot.send_video(
-                self.cfg.owner_id, f, caption=caption, parse_mode=ParseMode.HTML,
+                self.owner_id, f, caption=caption, parse_mode=ParseMode.HTML,
                 reply_markup=kb, supports_streaming=True, width=1080, height=1920,
                 read_timeout=300, write_timeout=300,
             )
@@ -281,7 +295,7 @@ class NoorBot:
         tags = json.loads(vid["tags"] or "[]")
         with open(vid["path"], "rb") as f:
             await self.app.bot.send_video(
-                self.cfg.owner_id, f, supports_streaming=True, width=1080, height=1920,
+                self.owner_id, f, supports_streaming=True, width=1080, height=1920,
                 caption=f"📲 #{vid['id']} joylash vaqti! YouTube ilovasida + → Short → shu videoni tanlang.",
                 read_timeout=300, write_timeout=300,
             )
