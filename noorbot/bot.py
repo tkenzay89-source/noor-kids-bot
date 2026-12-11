@@ -38,7 +38,7 @@ HELP = """<b>Noor Kids boshqaruv boti</b> 🌙
 <b>Joylash vaqti</b>
 /times 09:00 18:00 — har kuni shu vaqtlarda navbatdan bittadan video joylanadi
 /times — hozirgi vaqtlarni ko'rish
-/auto on|off — navbat bo'sh qolsa, bot o'zi mavzu tanlab video yasab joylaydi
+/auto on|off — har kuni bot o'zi mavzu topib video yasab, tasdiqlashga yuboradi
 /youtube — YouTube kanalini ulash
 
 <b>Hisobot</b>
@@ -120,6 +120,9 @@ class NoorBot:
         for t in self.post_times():
             h, m = map(int, t.split(":"))
             jq.run_daily(self.job_post, time=dtime(h, m, tzinfo=self.cfg.timezone), name="post")
+        if not jq.get_jobs_by_name("drafts"):
+            h, m = map(int, self.cfg.draft_time.split(":"))
+            jq.run_daily(self.job_drafts, time=dtime(h, m, tzinfo=self.cfg.timezone), name="drafts")
         if not jq.get_jobs_by_name("weekly"):
             # PTB: 0 = yakshanba
             jq.run_daily(self.job_weekly, time=dtime(20, 0, tzinfo=self.cfg.timezone),
@@ -206,9 +209,8 @@ class NoorBot:
             self.db.set("auto", ctx.args[0].lower() == "on")
         state = "yoqilgan ✅" if self.db.get("auto", self.cfg.auto_default) else "o'chirilgan ⏸"
         await update.message.reply_text(
-            f"Avtomatik rejim {state}.\nYoqilganda navbat bo'sh bo'lsa, bot o'zi mavzu tanlab, "
-            "video yasab, sizga ko'rsatmasdan joylaydi. Tavsiya: avval bir necha videoni "
-            "qo'lda tekshirib ko'ring.")
+            f"Avtomatik rejim {state}.\nYoqilganda bot har kuni {self.cfg.draft_time} da o'zi mavzu "
+            "topadi, video yasaydi va sizga yuboradi. Siz ✅ bosganlari belgilangan vaqtda joylanadi.")
 
     async def cmd_stats(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         ch = await asyncio.to_thread(self.yt.channel)
@@ -277,10 +279,21 @@ class NoorBot:
         if action == "q":
             self.db.set_video_status(vid["id"], "queued")
             await self._drop_buttons(q)
-            await self.say(f"📥 #{vid['id']} navbatga qo'shildi. Navbatda: {len(self.db.queue())} ta.")
+            await self.say(f"✅ #{vid['id']} tasdiqlandi. Belgilangan vaqtda joylanadi. "
+                           f"Navbatda: {len(self.db.queue())} ta.")
         elif action == "now":
             await self._drop_buttons(q)
             await self.upload(vid["id"])
+        elif action in ("redo", "new"):
+            self.db.set_video_status(vid["id"], "deleted")
+            await self._drop_buttons(q)
+            self._cleanup(vid)
+            if action == "redo":
+                await self.say(f"🔁 #{vid['id']} qayta yasalmoqda...")
+                self.spawn(self.generate(vid["topic"]))
+            else:
+                await self.say("🆕 Yangi mavzuda video yasalmoqda...")
+                self.spawn(self.make_auto_draft())
         elif action == "del":
             self.db.set_video_status(vid["id"], "deleted")
             await self._drop_buttons(q)
@@ -330,11 +343,12 @@ class NoorBot:
 
         status = "queued" if auto_queue else "draft"
         video_id = self.db.add_video(topic, script, str(path), status=status)
-        kb = None if auto_queue else InlineKeyboardMarkup([[
-            InlineKeyboardButton("✅ Navbatga", callback_data=f"q:{video_id}"),
-            InlineKeyboardButton("🚀 Hozir joylash", callback_data=f"now:{video_id}"),
-            InlineKeyboardButton("❌", callback_data=f"del:{video_id}"),
-        ]])
+        kb = None if auto_queue else InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ Tasdiqlash", callback_data=f"q:{video_id}"),
+             InlineKeyboardButton("🔁 Qayta yasash", callback_data=f"redo:{video_id}")],
+            [InlineKeyboardButton("🆕 Boshqa mavzu", callback_data=f"new:{video_id}"),
+             InlineKeyboardButton("❌ O'chirish", callback_data=f"del:{video_id}")],
+        ])
         caption = (f"#{video_id} <b>{html.escape(script['title'])}</b>\n\n"
                    f"{html.escape(script['description'][:700])}")
         with open(path, "rb") as f:
@@ -387,25 +401,41 @@ class NoorBot:
         queue = self.db.queue()
         if queue:
             await self.upload(queue[0]["id"])
-            left = len(self.db.queue())
-            if left <= 1:
-                await self.say(f"ℹ️ Navbatda {left} ta video qoldi. /ideas bilan yangilarini yasang.")
             return
-        if not self.db.get("auto", self.cfg.auto_default):
-            await self.say("⚠️ Joylash vaqti keldi, lekin navbat bo'sh. /ideas yoki /make ishlating.")
-            return
+        drafts = self.db.drafts()
+        if drafts:
+            await self.say(f"⏰ Joylash vaqti keldi, lekin tasdiqlangan video yo'q. "
+                           f"Tasdiq kutayotgan videolar: {len(drafts)} ta. Ularni ko'rib, ✅ ni bosing.")
+        else:
+            await self.say("⏰ Joylash vaqti keldi, lekin tasdiqlangan video yo'q.")
+
+    async def make_auto_draft(self) -> int | None:
+        """Bot o'zi mavzu tanlaydi, video yasaydi va egasiga tasdiqlashga yuboradi."""
         idea = self.db.next_unused_idea()
         if not idea:
-            ideas = await self.ai.find_ideas(5, self.db.recent_topics())
+            ideas = await self.ai.find_ideas(6, self.db.recent_topics())
             self.db.add_ideas(ideas)
             idea = self.db.next_unused_idea()
         if not idea:
-            await self.say("⚠️ Avtomatik rejim: mavzu topilmadi, navbatni qo'lda to'ldiring.")
-            return
+            await self.say("⚠️ Yangi mavzu topilmadi.")
+            return None
         self.db.mark_idea_used(idea["id"])
-        video_id = await self.generate(idea["topic"], auto_queue=True)
-        if video_id:
-            await self.upload(video_id)
+        return await self.generate(idea["topic"])
+
+    async def daily_drafts(self) -> None:
+        """Har kuni joylash vaqtlari soniga teng video tayyorlab, tasdiqlashga yuboradi."""
+        need = self.cfg.daily_videos or len(self.post_times()) or 1
+        # Allaqachon tasdiqlangan yoki tasdiq kutayotganlar hisobga olinadi.
+        need -= len(self.db.queue()) + len(self.db.drafts())
+        if need <= 0:
+            return
+        await self.say(f"🌅 Bugungi {need} ta video tayyorlanmoqda. Tayyor bo'lgach ko'rib chiqing.")
+        for _ in range(need):
+            await self.make_auto_draft()
+
+    async def job_drafts(self, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if self.db.get("auto", self.cfg.auto_default):
+            await self.daily_drafts()
 
     async def job_weekly(self, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await self.send_report()
