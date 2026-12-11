@@ -16,7 +16,6 @@ from telegram.ext import (
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
-    filters,
 )
 
 from . import media
@@ -55,20 +54,40 @@ class NoorBot:
         self.yt = YouTube(cfg)
         self.gen_lock = asyncio.Lock()
         self.app = Application.builder().token(cfg.telegram_token).build()
-        owner = filters.User(user_id=cfg.owner_id)
+        # /id hammaga ochiq: egasi o'z raqamini bilib olishi uchun.
+        self.app.add_handler(CommandHandler("id", self.cmd_id))
         for name, fn in [
             ("start", self.cmd_help), ("help", self.cmd_help), ("ideas", self.cmd_ideas),
             ("make", self.cmd_make), ("queue", self.cmd_queue), ("times", self.cmd_times),
             ("auto", self.cmd_auto), ("stats", self.cmd_stats), ("report", self.cmd_report),
         ]:
-            self.app.add_handler(CommandHandler(name, fn, filters=owner))
+            self.app.add_handler(CommandHandler(name, self._owner_only(fn)))
         self.app.add_handler(CallbackQueryHandler(self.on_button))
         self.app.add_error_handler(self.on_error)
         self.app.post_init = self._post_init
 
     # ---------------- yordamchi ----------------
+    @property
+    def owner_id(self) -> int:
+        return self.cfg.owner_id or int(self.db.get("owner_id", 0) or 0)
+
+    def _owner_only(self, fn):
+        async def wrapper(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+            uid = update.effective_user.id if update.effective_user else 0
+            if not self.owner_id and fn == self.cmd_help:
+                # TELEGRAM_OWNER_ID berilmagan: birinchi /start yozgan odam egasi bo'ladi.
+                self.db.set("owner_id", uid)
+                log.warning("Bot egasi sifatida %s saqlandi", uid)
+                await update.message.reply_html(
+                    f"🔐 Siz bot egasi sifatida saqlandingiz (ID: <code>{uid}</code>). "
+                    "Endi bot faqat sizga javob beradi.")
+            if uid != self.owner_id:
+                return
+            await fn(update, ctx)
+        return wrapper
+
     async def say(self, text: str, **kw) -> None:
-        await self.app.bot.send_message(self.cfg.owner_id, text, parse_mode=ParseMode.HTML,
+        await self.app.bot.send_message(self.owner_id, text, parse_mode=ParseMode.HTML,
                                         disable_web_page_preview=True, **kw)
 
     def post_times(self) -> list[str]:
@@ -93,9 +112,18 @@ class NoorBot:
             ("times", "Joylash vaqtlari"), ("auto", "Avtomatik rejim"),
             ("stats", "Kanal holati"), ("report", "Haftalik hisobot"), ("help", "Yordam"),
         ])
-        await self.say("✅ Bot ishga tushdi. /help — buyruqlar ro'yxati.")
+        if self.owner_id:
+            await self.say("✅ Bot ishga tushdi. /help — buyruqlar ro'yxati.")
+        else:
+            log.warning("Egasi hali yo'q: Telegram'da botga /start yozing.")
 
     # ---------------- buyruqlar ----------------
+    async def cmd_id(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        uid = update.effective_user.id
+        if self.owner_id and uid != self.owner_id:
+            return
+        await update.message.reply_html(f"Sizning Telegram ID raqamingiz: <code>{uid}</code>")
+
     async def cmd_help(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_html(HELP)
 
@@ -176,7 +204,7 @@ class NoorBot:
     # ---------------- tugmalar ----------------
     async def on_button(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         q = update.callback_query
-        if update.effective_user.id != self.cfg.owner_id:
+        if update.effective_user.id != self.owner_id:
             await q.answer("Ruxsat yo'q", show_alert=True)
             return
         await q.answer()
@@ -236,7 +264,7 @@ class NoorBot:
                    f"{html.escape(script['description'][:700])}")
         with open(path, "rb") as f:
             await self.app.bot.send_video(
-                self.cfg.owner_id, f, caption=caption, parse_mode=ParseMode.HTML,
+                self.owner_id, f, caption=caption, parse_mode=ParseMode.HTML,
                 reply_markup=kb, supports_streaming=True, width=1080, height=1920,
                 read_timeout=300, write_timeout=300,
             )
@@ -244,6 +272,9 @@ class NoorBot:
 
     async def upload(self, video_id: int) -> None:
         vid = self.db.video(video_id)
+        if self.cfg.upload_mode != "api":
+            await self.send_for_manual_upload(vid)
+            return
         await self.say(f"⬆️ #{video_id} YouTube'ga yuklanmoqda...")
         try:
             yt_id = await asyncio.to_thread(
@@ -258,6 +289,22 @@ class NoorBot:
         self.db.set_video_status(video_id, "uploaded", youtube_id=yt_id,
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         await self.say(f"✅ Joylandi: https://youtube.com/shorts/{yt_id}")
+
+    async def send_for_manual_upload(self, vid) -> None:
+        """Audit tasdiqlanguncha: videoni egasiga yuboradi, u YouTube ilovasidan joylaydi."""
+        tags = json.loads(vid["tags"] or "[]")
+        with open(vid["path"], "rb") as f:
+            await self.app.bot.send_video(
+                self.owner_id, f, supports_streaming=True, width=1080, height=1920,
+                caption=f"📲 #{vid['id']} joylash vaqti! YouTube ilovasida + → Short → shu videoni tanlang.",
+                read_timeout=300, write_timeout=300,
+            )
+        await self.say(f"<b>Sarlavha</b> (bosib nusxalang):\n<code>{html.escape(vid['title'])}</code>")
+        await self.say(f"<b>Tavsif:</b>\n<code>{html.escape(vid['description'])}</code>\n\n"
+                       f"<b>Teglar:</b>\n<code>{html.escape(', '.join(tags))}</code>\n\n"
+                       "Auditoriya: <b>Ha, bolalar uchun</b> ni tanlang.")
+        self.db.set_video_status(vid["id"], "uploaded",
+                                 uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
     async def job_post(self, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         queue = self.db.queue()

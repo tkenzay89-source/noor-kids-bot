@@ -43,6 +43,7 @@ class Config:
     channel_topic: str
     timezone: ZoneInfo
     privacy_status: str
+    upload_mode: str  # "api": bot o'zi YouTube'ga yuklaydi; "manual": videoni Telegram'ga yuboradi
     made_for_kids: bool
     data_dir: Path
     youtube_token_file: Path
@@ -82,7 +83,7 @@ def load_config() -> Config:
 
     return Config(
         telegram_token=_req("TELEGRAM_BOT_TOKEN"),
-        owner_id=int(_req("TELEGRAM_OWNER_ID")),
+        owner_id=int(_opt("TELEGRAM_OWNER_ID", "0") or 0),
         llm_provider=llm,
         anthropic_api_key=anthropic_key,
         claude_model=_opt("CLAUDE_MODEL", "claude-opus-5-5"),
@@ -105,6 +106,7 @@ def load_config() -> Config:
         ),
         timezone=ZoneInfo(_opt("TIMEZONE", "Asia/Tashkent")),
         privacy_status=_opt("YOUTUBE_PRIVACY", "public"),
+        upload_mode=_opt("UPLOAD_MODE", "manual").lower(),
         made_for_kids=_opt("MADE_FOR_KIDS", "true").lower() in ("1", "true", "yes", "ha"),
         data_dir=data_dir,
         youtube_token_file=Path(_opt("YOUTUBE_TOKEN_FILE", str(data_dir / "youtube_token.json"))),

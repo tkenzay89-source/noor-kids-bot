@@ -72,25 +72,34 @@ def tts(cfg: Config, text: str, out: Path) -> Path:
 
 # ---------------- Rasm ----------------
 
-def generate_image(cfg: Config, prompt: str, out: Path, seed_text: str) -> Path:
-    makers = {"gemini": _gemini_image, "openai": _openai_image}
-    maker = makers.get(cfg.image_provider)
-    if maker:
-        try:
-            return maker(cfg, prompt, out)
-        except Exception as exc:  # rasm chiqmasa ham video to'xtamasin
-            log.warning("Rasm generatsiyasi o'xshamadi, zaxira fon ishlatiladi: %s", exc)
+def generate_image(cfg: Config, prompt: str, out: Path, seed_text: str,
+                   reference: Path | None = None) -> Path:
+    try:
+        if cfg.image_provider == "gemini":
+            return _gemini_image(cfg, prompt, out, reference)
+        if cfg.image_provider == "openai":
+            return _openai_image(cfg, prompt, out)
+    except Exception as exc:  # rasm chiqmasa ham video to'xtamasin
+        log.warning("Rasm generatsiyasi o'xshamadi, zaxira fon ishlatiladi: %s", exc)
     return fallback_image(out, seed_text)
 
 
-def _gemini_image(cfg: Config, prompt: str, out: Path) -> Path:
+def _gemini_image(cfg: Config, prompt: str, out: Path, reference: Path | None) -> Path:
     from google import genai
     from google.genai import types
 
     client = genai.Client(api_key=cfg.gemini_api_key)
+    contents: list = [prompt]
+    if reference and reference.exists():
+        # Birinchi sahna rasmi namuna: qahramonlar har sahnada bir xil ko'rinsin.
+        contents = [
+            Image.open(reference),
+            "Use the attached image ONLY as the reference for the characters' faces, hair, "
+            "clothes and the art style; keep them identical. New scene: " + prompt,
+        ]
     resp = client.models.generate_content(
         model=cfg.gemini_image_model,
-        contents=prompt,
+        contents=contents,
         config=types.GenerateContentConfig(
             response_modalities=["IMAGE"],
             image_config=types.ImageConfig(aspect_ratio="9:16"),
@@ -165,7 +174,7 @@ def make_overlay(caption: str, out: Path, brand: str) -> Path:
     lines = textwrap.wrap(caption.upper(), width=16)[:3]
     line_h = 108
     block_h = line_h * len(lines) + 60
-    y0 = int(H * 0.68)
+    y0 = int(H * 0.74)
     d.rounded_rectangle([60, y0, W - 60, y0 + block_h], radius=48, fill=(0, 0, 0, 120))
     for i, line in enumerate(lines):
         tw = d.textlength(line, font=font)
@@ -234,7 +243,8 @@ def build_video(cfg: Config, script: dict, workdir: Path) -> Path:
     for i, scene in enumerate(script["scenes"]):
         audio = tts(cfg, scene["narration"], workdir / f"s{i}.mp3")
         bg = generate_image(cfg, scene["image_prompt"], workdir / f"s{i}.png",
-                            seed_text=f"{script['title']}-{i}")
+                            seed_text=f"{script['title']}-{i}",
+                            reference=workdir / "s0.png" if i > 0 else None)
         overlay = make_overlay(scene["caption"], workdir / f"s{i}_text.png", cfg.channel_name)
         clips.append(scene_clip(bg, overlay, audio, workdir / f"s{i}.mp4", i))
     music = cfg.background_music if cfg.background_music and cfg.background_music.exists() else None
