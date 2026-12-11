@@ -123,7 +123,7 @@ def load_config() -> Config:
         video_engine=_opt("VIDEO_ENGINE", "omni").lower(),
         omni_model=_opt("OMNI_MODEL", "gemini-omni-1.1-flash"),
         omni_resolution=_opt("OMNI_RESOLUTION", "720p"),
-        video_language=_opt("VIDEO_LANGUAGE", "English"),
+        video_language=_opt("VIDEO_LANGUAGE", "Uzbek (Latin script)"),
         brand=_opt("BRAND", "Nurli Bolajon"),
         auto_default=_opt("AUTO_MODE", "true").lower() in ("1", "true", "yes", "ha", "on"),
         default_post_times=[t for t in _opt("POST_TIMES", "09:00,18:00").split(",") if t.strip()],
