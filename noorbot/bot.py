@@ -55,7 +55,9 @@ class NoorBot:
         self.yt = YouTube(cfg)
         self.gen_lock = asyncio.Lock()
         self.app = Application.builder().token(cfg.telegram_token).build()
-        owner = filters.User(user_id=cfg.owner_id)
+        # /id hammaga ochiq: egasi o'z raqamini bilib olishi uchun.
+        self.app.add_handler(CommandHandler("id", self.cmd_id))
+        owner = filters.User(user_id=cfg.owner_id) if cfg.owner_id else filters.User(user_id=[])
         for name, fn in [
             ("start", self.cmd_help), ("help", self.cmd_help), ("ideas", self.cmd_ideas),
             ("make", self.cmd_make), ("queue", self.cmd_queue), ("times", self.cmd_times),
@@ -93,9 +95,21 @@ class NoorBot:
             ("times", "Joylash vaqtlari"), ("auto", "Avtomatik rejim"),
             ("stats", "Kanal holati"), ("report", "Haftalik hisobot"), ("help", "Yordam"),
         ])
-        await self.say("✅ Bot ishga tushdi. /help — buyruqlar ro'yxati.")
+        if self.cfg.owner_id:
+            await self.say("✅ Bot ishga tushdi. /help — buyruqlar ro'yxati.")
+        else:
+            log.warning("TELEGRAM_OWNER_ID bo'sh: botga /id yozib raqamingizni bilib oling.")
 
     # ---------------- buyruqlar ----------------
+    async def cmd_id(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        uid = update.effective_user.id
+        if self.cfg.owner_id and uid != self.cfg.owner_id:
+            return
+        await update.message.reply_html(
+            f"Sizning Telegram ID raqamingiz: <code>{uid}</code>\n"
+            + ("" if self.cfg.owner_id else
+               "Uni sozlamalarga TELEGRAM_OWNER_ID sifatida yozing, so'ng bot faqat sizga javob beradi."))
+
     async def cmd_help(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_html(HELP)
 
@@ -244,6 +258,9 @@ class NoorBot:
 
     async def upload(self, video_id: int) -> None:
         vid = self.db.video(video_id)
+        if self.cfg.upload_mode != "api":
+            await self.send_for_manual_upload(vid)
+            return
         await self.say(f"⬆️ #{video_id} YouTube'ga yuklanmoqda...")
         try:
             yt_id = await asyncio.to_thread(
@@ -258,6 +275,22 @@ class NoorBot:
         self.db.set_video_status(video_id, "uploaded", youtube_id=yt_id,
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         await self.say(f"✅ Joylandi: https://youtube.com/shorts/{yt_id}")
+
+    async def send_for_manual_upload(self, vid) -> None:
+        """Audit tasdiqlanguncha: videoni egasiga yuboradi, u YouTube ilovasidan joylaydi."""
+        tags = json.loads(vid["tags"] or "[]")
+        with open(vid["path"], "rb") as f:
+            await self.app.bot.send_video(
+                self.cfg.owner_id, f, supports_streaming=True, width=1080, height=1920,
+                caption=f"📲 #{vid['id']} joylash vaqti! YouTube ilovasida + → Short → shu videoni tanlang.",
+                read_timeout=300, write_timeout=300,
+            )
+        await self.say(f"<b>Sarlavha</b> (bosib nusxalang):\n<code>{html.escape(vid['title'])}</code>")
+        await self.say(f"<b>Tavsif:</b>\n<code>{html.escape(vid['description'])}</code>\n\n"
+                       f"<b>Teglar:</b>\n<code>{html.escape(', '.join(tags))}</code>\n\n"
+                       "Auditoriya: <b>Ha, bolalar uchun</b> ni tanlang.")
+        self.db.set_video_status(vid["id"], "uploaded",
+                                 uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
     async def job_post(self, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         queue = self.db.queue()

@@ -38,7 +38,7 @@ Shunday qilib, har bir videoni joylashdan oldin ko'rib chiqasiz.
 | Nima | Qayerdan | Majburiymi |
 |---|---|---|
 | Telegram bot token | @BotFather (✅ qilingan) | ha |
-| Telegram ID raqamingiz | @userinfobot ga `/start` yozing | ha |
+| Telegram ID raqamingiz | bot ishga tushgach, unga `/id` yozing | ha |
 | Google AI Studio (Gemini) kaliti | [aistudio.google.com/apikey](https://aistudio.google.com/apikey). Ssenariy va rasmlar uchun. Rasm chizish uchun AI Studio'da billing yoqilgan bo'lishi kerak bo'lishi mumkin | ha |
 | ElevenLabs kaliti va ovoz ID | [elevenlabs.io](https://elevenlabs.io) → API Keys; Voice Library'dan bolalarga yoqadigan ovoz tanlab, ID sini oling | ha |
 | Claude yoki OpenAI kaliti | ixtiyoriy: `ANTHROPIC_API_KEY` qo'yilsa ssenariyni Claude yozadi | yo'q |
@@ -113,10 +113,14 @@ journalctl -u noorbot -f
 
 ## Muhim eslatmalar ⚠️
 
-- **Videolar avval "private" bo'lib yuklanadi.** Google tekshiruvidan o'tmagan (unverified) ilova orqali
-  yuklangan videolarni YouTube avtomatik yopiq qiladi. Yechim: Google'ning
-  [YouTube API Services audit formasini](https://support.google.com/youtube/contact/yt_api_form) to'ldiring.
-  Tasdiqlanguncha videolarni YouTube Studio'da qo'lda "Public" qilasiz (bir tugma).
+- **Google auditi.** Tekshiruvdan o'tmagan (unverified) ilova orqali API bilan yuklangan videolarni YouTube
+  "private" qilib **qulflaydi**, ularni keyin public qilib bo'lmaydi. Shuning uchun standart rejim
+  `UPLOAD_MODE=manual`: joylash vaqtida bot tayyor videoni sarlavha, tavsif va teglar bilan Telegram'ga
+  yuboradi, siz YouTube ilovasidan 30 soniyada joylaysiz. Google'ning
+  [YouTube API Services audit formasi](https://support.google.com/youtube/contact/yt_api_form) tasdiqlangach,
+  `.env` da `UPLOAD_MODE=api` qiling: videolar o'zi public chiqadi.
+- **Google OAuth ilovasi "In production" holatida bo'lsin** (Google Auth Platform → Audience → Publish app).
+  "Testing" holatida YouTube tokeni har 7 kunda eskiradi.
 - **Kunlik limit:** YouTube API standart kvotasi kuniga ~6 ta video yuklashga yetadi. Kuniga 1-3 ta Shorts uchun bemalol.
 - **Bolalar uchun:** videolar "Made for kids" deb belgilanadi (`MADE_FOR_KIDS=true`). Bunda izohlar yopiladi va
   hisobotda izohlar 0 bo'lishi normal. AI ishlatilgani ham YouTube'ga ochiq bildiriladi.
