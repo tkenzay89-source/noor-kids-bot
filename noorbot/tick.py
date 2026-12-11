@@ -64,6 +64,13 @@ async def run() -> None:
                 if _due(last, now, hhmm):
                     log.info("Joylash vaqti: %s", hhmm)
                     await bot.job_post(None)
+            # Kunlik videolar: belgilangan vaqtdan keyingi birinchi ishga tushishda, kuniga bir marta.
+            h, m = map(int, cfg.draft_time.split(":"))
+            today = now.date().isoformat()
+            if (bot.db.get("auto", cfg.auto_default) and bot.db.get("draft_date") != today
+                    and (now.hour, now.minute) >= (h, m)):
+                bot.db.set("draft_date", today)
+                await bot.daily_drafts()
             if now.weekday() == 6 and _due(last, now, "20:00"):
                 await bot.send_report()
         await bot.drain()

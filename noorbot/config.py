@@ -56,6 +56,8 @@ class Config:
     video_language: str
     brand: str
     auto_default: bool
+    draft_time: str
+    daily_videos: int
     default_post_times: list[str] = field(default_factory=list)
 
     @property
@@ -126,5 +128,7 @@ def load_config() -> Config:
         video_language=_opt("VIDEO_LANGUAGE", "English"),
         brand=_opt("BRAND", "Nurli Bolajon"),
         auto_default=_opt("AUTO_MODE", "true").lower() in ("1", "true", "yes", "ha", "on"),
+        draft_time=_opt("DRAFT_TIME", "07:00"),
+        daily_videos=int(_opt("DAILY_VIDEOS", "0") or 0),
         default_post_times=[t for t in _opt("POST_TIMES", "09:00,18:00").split(",") if t.strip()],
     )
