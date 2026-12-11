@@ -69,6 +69,11 @@ class Config:
         return self.data_dir / "videos"
 
 
+def _state_file(data_dir: Path, name: str) -> str:
+    path = data_dir / name
+    return path.read_text().strip() if path.is_file() else ""
+
+
 def load_config() -> Config:
     data_dir = Path(_opt("DATA_DIR", "data")).resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -115,12 +120,13 @@ def load_config() -> Config:
         ),
         timezone=ZoneInfo(_opt("TIMEZONE", "Asia/Tashkent")),
         privacy_status=_opt("YOUTUBE_PRIVACY", "public"),
-        upload_mode=_opt("UPLOAD_MODE", "manual").lower(),
+        # data/ (shifrlangan holat) ichidagi fayllar .env dagidan ustun: ularni secret'ni o'zgartirmasdan almashtirsa bo'ladi.
+        upload_mode=_state_file(data_dir, "upload_mode") or _opt("UPLOAD_MODE", "manual").lower(),
         made_for_kids=_opt("MADE_FOR_KIDS", "true").lower() in ("1", "true", "yes", "ha"),
         data_dir=data_dir,
         youtube_token_file=Path(_opt("YOUTUBE_TOKEN_FILE", str(data_dir / "youtube_token.json"))),
         background_music=Path(music) if music else None,
-        google_client_secret=_opt("GOOGLE_CLIENT_SECRET_JSON"),
+        google_client_secret=_state_file(data_dir, "client_secret.json") or _opt("GOOGLE_CLIENT_SECRET_JSON"),
         video_seconds=_opt("VIDEO_SECONDS", "10-15"),
         video_engine=_opt("VIDEO_ENGINE", "omni").lower(),
         omni_model=_opt("OMNI_MODEL", "gemini-omni-1.1-flash"),
