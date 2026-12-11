@@ -31,7 +31,23 @@ Shunday qilib, har bir videoni joylashdan oldin ko'rib chiqasiz.
 
 ---
 
-## Siz nima qilishingiz kerak (bir martalik sozlash)
+## Serversiz ishga tushirish (GitHub Actions) — eng oson yo'l
+
+Bot GitHub'ning o'zida har 30 daqiqada (Toshkent vaqti 06:00–23:30) uyg'onadi: Telegram'dagi buyruqlarni bajaradi,
+vaqti kelgan videoni tayyorlaydi va yuboradi, yakshanba kuni hisobot beradi. Server ham, karta ham kerak emas.
+Kamchiligi: buyruqlarga javob 30 daqiqagacha kechikishi mumkin.
+
+1. [Settings → Secrets → Actions → New secret](https://github.com/tkenzay89-source/noor-kids-bot/settings/secrets/actions/new):
+   Name: `ENV_FILE`, Secret: kalitlar fayli matni (`TELEGRAM_BOT_TOKEN=...`, `GEMINI_API_KEY=...`, `ELEVENLABS_API_KEY=...` qatorlari).
+2. Xuddi shunday ikkinchi secret: Name: `GOOGLE_CLIENT_SECRET_JSON`, Secret: Google Cloud → Credentials'dan
+   yuklab olingan client JSON faylining to'liq matni.
+3. [Actions → Noor Kids bot → Run workflow](https://github.com/tkenzay89-source/noor-kids-bot/actions/workflows/bot.yml)
+   tugmasini bosing (birinchi marta qo'lda; keyin o'zi ishlaydi).
+4. Telegram'da botga `/youtube` yozing, kelgan havola orqali kanalni ulang.
+
+Holat (baza, YouTube ruxsati, tayyor videolar) `state` branch'ida bot tokeni bilan shifrlangan holda saqlanadi.
+
+## Server bilan ishga tushirish (ixtiyoriy)
 
 ### 1. Kalitlarni oling
 

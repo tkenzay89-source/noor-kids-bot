@@ -48,7 +48,9 @@ class Config:
     data_dir: Path
     youtube_token_file: Path
     background_music: Path | None
+    google_client_secret: str  # client_secret JSON matni (Telegram orqali YouTube ulash uchun)
     video_seconds: str
+    auto_default: bool
     default_post_times: list[str] = field(default_factory=list)
 
     @property
@@ -92,7 +94,7 @@ def load_config() -> Config:
         gemini_image_model=_opt("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image"),
         image_provider=image,
         elevenlabs_api_key=_req("ELEVENLABS_API_KEY"),
-        elevenlabs_voice_id=_req("ELEVENLABS_VOICE_ID"),
+        elevenlabs_voice_id=_opt("ELEVENLABS_VOICE_ID"),
         elevenlabs_model=_opt("ELEVENLABS_MODEL", "eleven_v3"),
         openai_api_key=openai_key,
         openai_image_model=_opt("OPENAI_IMAGE_MODEL", "gpt-image-1"),
@@ -111,6 +113,8 @@ def load_config() -> Config:
         data_dir=data_dir,
         youtube_token_file=Path(_opt("YOUTUBE_TOKEN_FILE", str(data_dir / "youtube_token.json"))),
         background_music=Path(music) if music else None,
+        google_client_secret=_opt("GOOGLE_CLIENT_SECRET_JSON"),
         video_seconds=_opt("VIDEO_SECONDS", "10-15"),
+        auto_default=_opt("AUTO_MODE", "true").lower() in ("1", "true", "yes", "ha", "on"),
         default_post_times=[t for t in _opt("POST_TIMES", "09:00,18:00").split(",") if t.strip()],
     )

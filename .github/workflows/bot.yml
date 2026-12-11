@@ -1,0 +1,77 @@
+# Serversiz rejim: bot har 30 daqiqada (Toshkent vaqti 06:00-23:30) GitHub'da ishga tushadi.
+# Sozlash: Settings -> Secrets and variables -> Actions -> "ENV_FILE" secret
+# (ichiga .env matni: TELEGRAM_BOT_TOKEN=..., GEMINI_API_KEY=..., ELEVENLABS_API_KEY=...).
+name: Noor Kids bot
+
+on:
+  schedule:
+    - cron: "*/30 1-18 * * *"   # UTC; Toshkent = UTC+5
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: noor-kids-bot
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Kutubxonalar
+        run: |
+          if ! command -v ffmpeg >/dev/null || [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          fi
+          pip install -q -r requirements.txt
+
+      - name: Sozlamalar
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+          GOOGLE_CLIENT_SECRET_JSON: ${{ secrets.GOOGLE_CLIENT_SECRET_JSON }}
+        run: |
+          if [ -z "$ENV_FILE" ]; then echo "::error::ENV_FILE secret qo'shilmagan"; exit 1; fi
+          printf '%s\n' "$ENV_FILE" | tr -d '\r' > .env
+          echo "DATA_DIR=data" >> .env
+          # Holat fayli bot tokeni bilan shifrlanadi (boshqa kalitlar o'zgarsa ham ochiladi).
+          KEY=$(grep -m1 '^TELEGRAM_BOT_TOKEN=' .env | cut -d= -f2- | tr -d ' "')
+          if [ -z "$KEY" ]; then echo "::error::ENV_FILE ichida TELEGRAM_BOT_TOKEN yo'q"; exit 1; fi
+          echo "::add-mask::$KEY"
+          echo "STATE_KEY=$KEY" >> "$GITHUB_ENV"
+
+      - name: Holatni tiklash
+        run: |
+          mkdir -p data
+          if git fetch -q origin state 2>/dev/null; then
+            git show FETCH_HEAD:state.tar.gz.enc > /tmp/state.enc
+            if ! (openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_KEY -in /tmp/state.enc | tar xzf -); then
+              echo "::warning::Eski holat ochilmadi (bot tokeni o'zgarganmi?). Yangidan boshlanadi."
+              rm -rf data && mkdir -p data
+            fi
+          fi
+
+      - name: Bot
+        env:
+          GOOGLE_CLIENT_SECRET_JSON: ${{ secrets.GOOGLE_CLIENT_SECRET_JSON }}
+        run: python -m noorbot.tick
+
+      - name: Holatni saqlash
+        if: always()
+        run: |
+          [ -d data ] && [ -n "${STATE_KEY:-}" ] || exit 0
+          tar czf - data | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:STATE_KEY -out /tmp/state.tar.gz.enc
+          cd "$(mktemp -d)"
+          git init -q -b state
+          cp /tmp/state.tar.gz.enc .
+          git add state.tar.gz.enc
+          git -c user.name="noor-bot" -c user.email="noor-bot@users.noreply.github.com" commit -qm "state"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" state

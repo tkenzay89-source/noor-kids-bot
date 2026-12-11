@@ -21,6 +21,36 @@ SCOPES = [
 ]
 
 
+REDIRECT = "http://localhost:8765/"
+
+
+def _flow(cfg: Config):
+    import json
+    import os
+
+    from google_auth_oauthlib.flow import Flow
+
+    os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"  # faqat localhost qaytish manzili uchun
+    return Flow.from_client_config(json.loads(cfg.google_client_secret), SCOPES,
+                                   redirect_uri=REDIRECT, autogenerate_code_verifier=False)
+
+
+def oauth_url(cfg: Config) -> str:
+    url, _ = _flow(cfg).authorization_url(access_type="offline", prompt="consent")
+    return url
+
+
+def oauth_exchange(cfg: Config, response_url: str) -> None:
+    flow = _flow(cfg)
+    flow.fetch_token(authorization_response=response_url)
+    creds = flow.credentials
+    if not creds.refresh_token:
+        raise RuntimeError("refresh_token kelmadi")
+    cfg.youtube_token_file.parent.mkdir(parents=True, exist_ok=True)
+    cfg.youtube_token_file.write_text(creds.to_json())
+    cfg.youtube_token_file.chmod(0o600)
+
+
 class YouTube:
     def __init__(self, cfg: Config):
         self.cfg = cfg
