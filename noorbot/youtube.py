@@ -73,6 +73,10 @@ class YouTube:
     def _analytics(self):
         return build("youtubeAnalytics", "v2", credentials=self._creds(), cache_discovery=False)
 
+    def _lang(self) -> str:
+        lang = self.cfg.video_language.lower() if self.cfg.video_engine == "omni" else "uz"
+        return "en" if lang.startswith("english") else "uz" if lang.startswith(("uz", "o'z")) else "en"
+
     # ---------- yuklash ----------
     def upload(self, path: Path, title: str, description: str, tags: list[str]) -> str:
         body = {
@@ -81,8 +85,8 @@ class YouTube:
                 "description": description[:4900],
                 "tags": tags[:15],
                 "categoryId": "27",  # Education
-                "defaultLanguage": "uz",
-                "defaultAudioLanguage": "uz",
+                "defaultLanguage": self._lang(),
+                "defaultAudioLanguage": self._lang(),
             },
             "status": {
                 "privacyStatus": self.cfg.privacy_status,
