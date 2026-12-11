@@ -286,3 +286,87 @@ def build_video(cfg: Config, script: dict, workdir: Path) -> Path:
         if f.name not in ("final.mp4", "script.json"):
             f.unlink(missing_ok=True)
     return final
+
+
+# ---------------- Gemini Omni: haqiqiy multfilm video ----------------
+
+CHARACTER_PROMPTS = {
+    "ali": ("Character reference sheet, full body, front view, plain soft cream background: Ali, a cheerful "
+            "6-year-old Muslim boy with short black hair, big brown eyes, white crocheted kufi cap, light "
+            "green long thobe, cute 3D Pixar-style cartoon, soft studio lighting, no text."),
+    "zahro": ("Character reference sheet, full body, front view, plain soft cream background: Zahro, a sweet "
+              "5-year-old Muslim girl with big brown eyes, soft pink hijab covering her hair, cream floral long "
+              "dress, cute 3D Pixar-style cartoon, soft studio lighting, no text."),
+}
+
+
+def _omni_client(cfg: Config):
+    from google import genai
+    from google.genai import types
+
+    return genai.Client(api_key=cfg.gemini_api_key,
+                        http_options=types.HttpOptions(api_version="v1beta"))
+
+
+def character_refs(cfg: Config) -> list[Path]:
+    """Ali va Zahro rasmlari bir marta chiziladi va doim namuna sifatida ishlatiladi."""
+    folder = cfg.data_dir / "characters"
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for name, prompt in CHARACTER_PROMPTS.items():
+        path = folder / f"{name}.png"
+        if not path.exists():
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=cfg.gemini_api_key)
+            resp = client.models.generate_content(
+                model=cfg.gemini_image_model, contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_modalities=["IMAGE"],
+                    image_config=types.ImageConfig(aspect_ratio="3:4")),
+            )
+            data = next((p.inline_data.data for c in resp.candidates or []
+                         for p in (c.content.parts if c.content else []) or []
+                         if p.inline_data and p.inline_data.data), None)
+            if not data:
+                raise RuntimeError(f"{name} rasmi chizilmadi")
+            path.write_bytes(data)
+        paths.append(path)
+    return paths
+
+
+def build_omni_video(cfg: Config, script: dict, workdir: Path) -> Path:
+    """Gemini Omni Flash bilan ovozli, harakatli 9:16 multfilm yaratadi."""
+    workdir.mkdir(parents=True, exist_ok=True)
+    refs = character_refs(cfg)
+    parts: list[dict] = [
+        {"type": "image", "data": base64.b64encode(p.read_bytes()).decode(), "mime_type": "image/png"}
+        for p in refs
+    ]
+    parts.append({"type": "text", "text": script["video_prompt"]})
+    client = _omni_client(cfg)
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            interaction = client.interactions.create(
+                model=cfg.omni_model, input=parts,
+                response_format={"type": "video", "aspect_ratio": "9:16",
+                                 "resolution": cfg.omni_resolution},
+            )
+            video = interaction.output_video
+            raw = base64.b64decode(video.data) if isinstance(video.data, str) else video.data
+            break
+        except Exception as exc:  # vaqtinchalik xato bo'lsa bir marta qayta urinamiz
+            last_exc = exc
+            log.warning("Omni urinish %d xato: %s", attempt + 1, exc)
+    else:
+        raise RuntimeError(f"Video yaratilmadi: {last_exc}")
+    raw_path = workdir / "omni.mp4"
+    raw_path.write_bytes(raw)
+    final = workdir / "final.mp4"
+    # Telegram va YouTube uchun standart format, tez ochilishi uchun faststart.
+    _run(["ffmpeg", "-y", "-i", str(raw_path), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+          "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(final)])
+    raw_path.unlink(missing_ok=True)
+    return final
