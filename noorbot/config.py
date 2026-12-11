@@ -1,0 +1,114 @@
+"""Barcha sozlamalar .env faylidan o'qiladi."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _req(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f".env faylida {name} to'ldirilmagan")
+    return value
+
+
+def _opt(name: str, default: str = "") -> str:
+    return os.getenv(name, default).strip()
+
+
+@dataclass(frozen=True)
+class Config:
+    telegram_token: str
+    owner_id: int
+    llm_provider: str  # "claude" yoki "gemini"
+    anthropic_api_key: str
+    claude_model: str
+    gemini_api_key: str
+    gemini_text_model: str
+    gemini_image_model: str
+    image_provider: str  # "gemini", "openai" yoki "none"
+    elevenlabs_api_key: str
+    elevenlabs_voice_id: str
+    elevenlabs_model: str
+    openai_api_key: str
+    openai_image_model: str
+    channel_name: str
+    channel_language: str
+    channel_topic: str
+    timezone: ZoneInfo
+    privacy_status: str
+    made_for_kids: bool
+    data_dir: Path
+    youtube_token_file: Path
+    background_music: Path | None
+    video_seconds: str
+    default_post_times: list[str] = field(default_factory=list)
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "noorbot.sqlite3"
+
+    @property
+    def videos_dir(self) -> Path:
+        return self.data_dir / "videos"
+
+
+def load_config() -> Config:
+    data_dir = Path(_opt("DATA_DIR", "data")).resolve()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "videos").mkdir(exist_ok=True)
+    music = _opt("BACKGROUND_MUSIC")
+    anthropic_key = _opt("ANTHROPIC_API_KEY")
+    gemini_key = _opt("GEMINI_API_KEY")
+    openai_key = _opt("OPENAI_API_KEY")
+
+    llm = _opt("LLM_PROVIDER", "auto").lower()
+    if llm == "auto":
+        llm = "claude" if anthropic_key else "gemini"
+    if llm == "claude" and not anthropic_key:
+        raise RuntimeError(".env: LLM_PROVIDER=claude, lekin ANTHROPIC_API_KEY bo'sh")
+    if llm == "gemini" and not gemini_key:
+        raise RuntimeError(".env faylida GEMINI_API_KEY yoki ANTHROPIC_API_KEY to'ldirilmagan")
+
+    image = _opt("IMAGE_PROVIDER", "auto").lower()
+    if image == "auto":
+        image = "gemini" if gemini_key else "openai" if openai_key else "none"
+
+    return Config(
+        telegram_token=_req("TELEGRAM_BOT_TOKEN"),
+        owner_id=int(_req("TELEGRAM_OWNER_ID")),
+        llm_provider=llm,
+        anthropic_api_key=anthropic_key,
+        claude_model=_opt("CLAUDE_MODEL", "claude-opus-5-5"),
+        gemini_api_key=gemini_key,
+        gemini_text_model=_opt("GEMINI_TEXT_MODEL", "gemini-3.8-flash"),
+        gemini_image_model=_opt("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image"),
+        image_provider=image,
+        elevenlabs_api_key=_req("ELEVENLABS_API_KEY"),
+        elevenlabs_voice_id=_req("ELEVENLABS_VOICE_ID"),
+        elevenlabs_model=_opt("ELEVENLABS_MODEL", "eleven_v3"),
+        openai_api_key=openai_key,
+        openai_image_model=_opt("OPENAI_IMAGE_MODEL", "gpt-image-1"),
+        channel_name=_opt("CHANNEL_NAME", "Noor Kids"),
+        channel_language=_opt("CHANNEL_LANGUAGE", "o'zbek tili (lotin yozuvi)"),
+        channel_topic=_opt(
+            "CHANNEL_TOPIC",
+            "3-10 yoshli muslim va muslima bolajonlarga shar'iy odob-axloqni o'rgatish: "
+            "salomlashish, ota-onaga hurmat, ovqat va uyqu odobi, rostgo'ylik, poklik, "
+            "kattalarni hurmat qilish, ulashish, kundalik qisqa duolar",
+        ),
+        timezone=ZoneInfo(_opt("TIMEZONE", "Asia/Tashkent")),
+        privacy_status=_opt("YOUTUBE_PRIVACY", "public"),
+        made_for_kids=_opt("MADE_FOR_KIDS", "true").lower() in ("1", "true", "yes", "ha"),
+        data_dir=data_dir,
+        youtube_token_file=Path(_opt("YOUTUBE_TOKEN_FILE", str(data_dir / "youtube_token.json"))),
+        background_music=Path(music) if music else None,
+        video_seconds=_opt("VIDEO_SECONDS", "10-15"),
+        default_post_times=[t for t in _opt("POST_TIMES", "09:00,18:00").split(",") if t.strip()],
+    )

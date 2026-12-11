@@ -1,0 +1,359 @@
+"""Telegram bot: kanalni to'liq boshqarish. Faqat egasi (TELEGRAM_OWNER_ID) foydalana oladi."""
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import logging
+import re
+from datetime import datetime, time as dtime, timezone
+from pathlib import Path
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    filters,
+)
+
+from . import media
+from .ai import AI, AIError
+from .config import Config, load_config
+from .db import DB
+from .youtube import YouTube
+
+log = logging.getLogger(__name__)
+
+HELP = """<b>Noor Kids boshqaruv boti</b> 🌙
+
+<b>Mavzu va video</b>
+/ideas [soni] — kanalga mos yangi mavzular (standart 5 ta)
+/make &lt;mavzu&gt; — shu mavzuda Shorts video yasash
+/queue — navbatdagi va tasdiq kutayotgan videolar
+
+<b>Joylash vaqti</b>
+/times 09:00 18:00 — har kuni shu vaqtlarda navbatdan bittadan video joylanadi
+/times — hozirgi vaqtlarni ko'rish
+/auto on|off — navbat bo'sh qolsa, bot o'zi mavzu tanlab video yasab joylaydi
+
+<b>Hisobot</b>
+/stats — kanal hozirgi holati
+/report — haftalik hisobot va takliflar (har yakshanba 20:00 da o'zi keladi)
+"""
+
+TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+class NoorBot:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.db = DB(cfg.db_path)
+        self.ai = AI(cfg)
+        self.yt = YouTube(cfg)
+        self.gen_lock = asyncio.Lock()
+        self.app = Application.builder().token(cfg.telegram_token).build()
+        owner = filters.User(user_id=cfg.owner_id)
+        for name, fn in [
+            ("start", self.cmd_help), ("help", self.cmd_help), ("ideas", self.cmd_ideas),
+            ("make", self.cmd_make), ("queue", self.cmd_queue), ("times", self.cmd_times),
+            ("auto", self.cmd_auto), ("stats", self.cmd_stats), ("report", self.cmd_report),
+        ]:
+            self.app.add_handler(CommandHandler(name, fn, filters=owner))
+        self.app.add_handler(CallbackQueryHandler(self.on_button))
+        self.app.add_error_handler(self.on_error)
+        self.app.post_init = self._post_init
+
+    # ---------------- yordamchi ----------------
+    async def say(self, text: str, **kw) -> None:
+        await self.app.bot.send_message(self.cfg.owner_id, text, parse_mode=ParseMode.HTML,
+                                        disable_web_page_preview=True, **kw)
+
+    def post_times(self) -> list[str]:
+        return self.db.get("post_times", self.cfg.default_post_times)
+
+    def schedule_jobs(self) -> None:
+        jq = self.app.job_queue
+        for job in jq.get_jobs_by_name("post"):
+            job.schedule_removal()
+        for t in self.post_times():
+            h, m = map(int, t.split(":"))
+            jq.run_daily(self.job_post, time=dtime(h, m, tzinfo=self.cfg.timezone), name="post")
+        if not jq.get_jobs_by_name("weekly"):
+            # PTB: 0 = yakshanba
+            jq.run_daily(self.job_weekly, time=dtime(20, 0, tzinfo=self.cfg.timezone),
+                         days=(0,), name="weekly")
+
+    async def _post_init(self, app: Application) -> None:
+        self.schedule_jobs()
+        await app.bot.set_my_commands([
+            ("ideas", "Yangi mavzular"), ("make", "Video yasash"), ("queue", "Navbat"),
+            ("times", "Joylash vaqtlari"), ("auto", "Avtomatik rejim"),
+            ("stats", "Kanal holati"), ("report", "Haftalik hisobot"), ("help", "Yordam"),
+        ])
+        await self.say("✅ Bot ishga tushdi. /help — buyruqlar ro'yxati.")
+
+    # ---------------- buyruqlar ----------------
+    async def cmd_help(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        await update.message.reply_html(HELP)
+
+    async def cmd_ideas(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        count = 5
+        if ctx.args and ctx.args[0].isdigit():
+            count = max(1, min(10, int(ctx.args[0])))
+        await update.message.reply_text("🔎 Mavzular izlanmoqda...")
+        ideas = await self.ai.find_ideas(count, self.db.recent_topics())
+        ids = self.db.add_ideas(ideas)
+        for idea_id, idea in zip(ids, ideas):
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+                "🎬 Video yasash", callback_data=f"make:{idea_id}")]])
+            await update.message.reply_html(
+                f"💡 <b>{html.escape(idea['topic'])}</b>\n<i>{html.escape(idea['hook'])}</i>",
+                reply_markup=kb,
+            )
+
+    async def cmd_make(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        topic = " ".join(ctx.args).strip()
+        if not topic:
+            await update.message.reply_text("Mavzuni yozing. Masalan: /make Ovqatdan oldin Bismillah")
+            return
+        self.app.create_task(self.generate(topic))
+
+    async def cmd_queue(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        q, d = self.db.queue(), self.db.drafts()
+        lines = [f"<b>Navbatda ({len(q)}):</b>"]
+        lines += [f"{i}. #{v['id']} {html.escape(v['title'])}" for i, v in enumerate(q, 1)] or ["—"]
+        lines += ["", f"<b>Tasdiq kutmoqda ({len(d)}):</b>"]
+        lines += [f"#{v['id']} {html.escape(v['title'])}" for v in d] or ["—"]
+        lines += ["", f"⏰ Joylash vaqtlari: {', '.join(self.post_times()) or 'yo`q'}"]
+        await update.message.reply_html("\n".join(lines))
+
+    async def cmd_times(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not ctx.args:
+            await update.message.reply_text(
+                f"Hozirgi vaqtlar: {', '.join(self.post_times()) or 'yo`q'} "
+                f"({self.cfg.timezone.key}).\nO'zgartirish: /times 09:00 18:00\n"
+                "O'chirish: /times off")
+            return
+        if ctx.args[0].lower() == "off":
+            times: list[str] = []
+        else:
+            times = []
+            for raw in ctx.args:
+                m = TIME_RE.match(raw.strip(","))
+                if not m:
+                    await update.message.reply_text(f"Noto'g'ri vaqt: {raw}. Format: 18:30")
+                    return
+                times.append(f"{int(m.group(1)):02d}:{m.group(2)}")
+            times = sorted(set(times))
+        self.db.set("post_times", times)
+        self.schedule_jobs()
+        await update.message.reply_text(
+            f"✅ Saqlandi: {', '.join(times) or 'avtomatik joylash o`chirildi'}")
+
+    async def cmd_auto(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if ctx.args and ctx.args[0].lower() in ("on", "off"):
+            self.db.set("auto", ctx.args[0].lower() == "on")
+        state = "yoqilgan ✅" if self.db.get("auto", False) else "o'chirilgan ⏸"
+        await update.message.reply_text(
+            f"Avtomatik rejim {state}.\nYoqilganda navbat bo'sh bo'lsa, bot o'zi mavzu tanlab, "
+            "video yasab, sizga ko'rsatmasdan joylaydi. Tavsiya: avval bir necha videoni "
+            "qo'lda tekshirib ko'ring.")
+
+    async def cmd_stats(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        ch = await asyncio.to_thread(self.yt.channel)
+        await update.message.reply_html(
+            f"📺 <b>{html.escape(ch['title'])}</b>\n"
+            f"👥 Obunachilar: {ch['subscribers']:,}\n"
+            f"👁 Ko'rishlar: {ch['views']:,}\n🎞 Videolar: {ch['videos']}")
+
+    async def cmd_report(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        await update.message.reply_text("📊 Hisobot tayyorlanmoqda...")
+        await self.send_report()
+
+    # ---------------- tugmalar ----------------
+    async def on_button(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        q = update.callback_query
+        if update.effective_user.id != self.cfg.owner_id:
+            await q.answer("Ruxsat yo'q", show_alert=True)
+            return
+        await q.answer()
+        action, _, arg = q.data.partition(":")
+        if action == "make":
+            idea = self.db.idea(int(arg))
+            if idea:
+                self.db.mark_idea_used(idea["id"])
+                self.app.create_task(self.generate(idea["topic"]))
+            return
+        vid = self.db.video(int(arg))
+        if not vid:
+            return
+        if action == "q":
+            self.db.set_video_status(vid["id"], "queued")
+            await q.edit_message_reply_markup(None)
+            await self.say(f"📥 #{vid['id']} navbatga qo'shildi. Navbatda: {len(self.db.queue())} ta.")
+        elif action == "now":
+            await q.edit_message_reply_markup(None)
+            await self.upload(vid["id"])
+        elif action == "del":
+            self.db.set_video_status(vid["id"], "deleted")
+            await q.edit_message_reply_markup(None)
+            await self.say(f"🗑 #{vid['id']} bekor qilindi.")
+
+    # ---------------- asosiy jarayonlar ----------------
+    async def generate(self, topic: str, auto_queue: bool = False) -> int | None:
+        if self.gen_lock.locked():
+            await self.say("⏳ Oldingi video hali tayyorlanmoqda, tugagach boshlayman...")
+        async with self.gen_lock:
+            await self.say(f"🎬 Video tayyorlanmoqda: <b>{html.escape(topic)}</b>\n"
+                           "(ssenariy → ovoz → rasmlar → montaj, 1-3 daqiqa)")
+            try:
+                script = await self.ai.write_script(topic)
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                workdir = self.cfg.videos_dir / stamp
+                workdir.mkdir(parents=True, exist_ok=True)
+                (workdir / "script.json").write_text(
+                    json.dumps(script, ensure_ascii=False, indent=2))
+                path = await asyncio.to_thread(media.build_video, self.cfg, script, workdir)
+            except AIError as exc:
+                await self.say(f"⚠️ {html.escape(str(exc))}")
+                return None
+            except Exception as exc:
+                log.exception("Video yasashda xato")
+                await self.say(f"❌ Video yasashda xato: <code>{html.escape(str(exc)[:500])}</code>")
+                return None
+
+        status = "queued" if auto_queue else "draft"
+        video_id = self.db.add_video(topic, script, str(path), status=status)
+        kb = None if auto_queue else InlineKeyboardMarkup([[
+            InlineKeyboardButton("✅ Navbatga", callback_data=f"q:{video_id}"),
+            InlineKeyboardButton("🚀 Hozir joylash", callback_data=f"now:{video_id}"),
+            InlineKeyboardButton("❌", callback_data=f"del:{video_id}"),
+        ]])
+        caption = (f"#{video_id} <b>{html.escape(script['title'])}</b>\n\n"
+                   f"{html.escape(script['description'][:700])}")
+        with open(path, "rb") as f:
+            await self.app.bot.send_video(
+                self.cfg.owner_id, f, caption=caption, parse_mode=ParseMode.HTML,
+                reply_markup=kb, supports_streaming=True, width=1080, height=1920,
+                read_timeout=300, write_timeout=300,
+            )
+        return video_id
+
+    async def upload(self, video_id: int) -> None:
+        vid = self.db.video(video_id)
+        await self.say(f"⬆️ #{video_id} YouTube'ga yuklanmoqda...")
+        try:
+            yt_id = await asyncio.to_thread(
+                self.yt.upload, Path(vid["path"]), vid["title"], vid["description"],
+                json.loads(vid["tags"] or "[]"),
+            )
+        except Exception as exc:
+            log.exception("Yuklashda xato")
+            self.db.set_video_status(video_id, "failed", error=str(exc)[:1000])
+            await self.say(f"❌ #{video_id} yuklanmadi: <code>{html.escape(str(exc)[:500])}</code>")
+            return
+        self.db.set_video_status(video_id, "uploaded", youtube_id=yt_id,
+                                 uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        await self.say(f"✅ Joylandi: https://youtube.com/shorts/{yt_id}")
+
+    async def job_post(self, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        queue = self.db.queue()
+        if queue:
+            await self.upload(queue[0]["id"])
+            left = len(self.db.queue())
+            if left <= 1:
+                await self.say(f"ℹ️ Navbatda {left} ta video qoldi. /ideas bilan yangilarini yasang.")
+            return
+        if not self.db.get("auto", False):
+            await self.say("⚠️ Joylash vaqti keldi, lekin navbat bo'sh. /ideas yoki /make ishlating.")
+            return
+        idea = self.db.next_unused_idea()
+        if not idea:
+            ideas = await self.ai.find_ideas(5, self.db.recent_topics())
+            self.db.add_ideas(ideas)
+            idea = self.db.next_unused_idea()
+        if not idea:
+            await self.say("⚠️ Avtomatik rejim: mavzu topilmadi, navbatni qo'lda to'ldiring.")
+            return
+        self.db.mark_idea_used(idea["id"])
+        video_id = await self.generate(idea["topic"], auto_queue=True)
+        if video_id:
+            await self.upload(video_id)
+
+    async def job_weekly(self, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.send_report()
+
+    async def send_report(self) -> None:
+        try:
+            ch = await asyncio.to_thread(self.yt.channel)
+            week = await asyncio.to_thread(self.yt.weekly)
+        except Exception as exc:
+            log.exception("Statistika olinmadi")
+            await self.say(f"❌ Statistika olinmadi: <code>{html.escape(str(exc)[:500])}</code>")
+            return
+        prev = self.db.last_snapshot()
+        self.db.add_snapshot(ch["subscribers"], ch["views"], ch["videos"])
+        cur, old = week["this_week"], week["previous_week"]
+
+        def row(label: str, key: str) -> str:
+            a, b = float(cur.get(key, 0) or 0), float(old.get(key, 0) or 0)
+            diff = f" ({(a - b) / b * 100:+.0f}%)" if b else ""
+            return f"{label}: <b>{a:,.0f}</b>{diff}"
+
+        net_subs = int(cur.get("subscribersGained", 0)) - int(cur.get("subscribersLost", 0))
+        lines = [
+            f"📊 <b>Haftalik hisobot</b> — {week['period']}",
+            f"👥 Obunachilar: <b>{ch['subscribers']:,}</b> (hafta: {net_subs:+d})",
+            row("👁 Ko'rishlar", "views"),
+            row("👍 Layklar", "likes"),
+            row("💬 Izohlar", "comments"),
+            row("🔁 Ulashishlar", "shares"),
+            row("⏱ Ko'rilgan daqiqalar", "estimatedMinutesWatched"),
+            f"🎞 Joylangan videolar (bot orqali): "
+            f"{len(self.db.uploaded_since(week['period'].split(' ')[0]))}",
+        ]
+        if prev:
+            lines.append(f"(Oxirgi hisobotdan beri obunachilar: "
+                         f"{ch['subscribers'] - prev['subscribers']:+d})")
+        if week["top_videos"]:
+            lines += ["", "<b>🏆 Eng ko'p ko'rilganlar:</b>"]
+            for i, v in enumerate(week["top_videos"], 1):
+                lines.append(f"{i}. {html.escape(v['title'][:60])} — {v['views']} 👁, "
+                             f"{v['likes']} 👍, o'rtacha {v['avg_view_sec']} s")
+        await self.say("\n".join(lines))
+
+        try:
+            advice = await self.ai.weekly_advice({"channel": ch, **week})
+        except Exception as exc:
+            log.exception("Tahlil xatosi")
+            await self.say(f"⚠️ Takliflar tayyorlanmadi: {html.escape(str(exc)[:300])}")
+            return
+        text = [f"🧠 <b>Tahlil</b>\n{html.escape(advice['summary'])}", "", "<b>💡 Takliflar:</b>"]
+        text += [f"• {html.escape(s)}" for s in advice["suggestions"]]
+        text += ["", "<b>📝 Kelasi hafta mavzulari:</b>"]
+        text += [f"• {html.escape(t)}" for t in advice["next_topics"]]
+        self.db.add_ideas([{"topic": t, "hook": ""} for t in advice["next_topics"]])
+        text += ["", "(Bu mavzular g'oyalar ro'yxatiga qo'shildi.)"]
+        await self.say("\n".join(text))
+
+    async def on_error(self, update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        log.exception("Xato", exc_info=ctx.error)
+        try:
+            await self.say(f"❌ Xato: <code>{html.escape(str(ctx.error)[:500])}</code>")
+        except Exception:
+            pass
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    bot = NoorBot(load_config())
+    bot.app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+
+if __name__ == "__main__":
+    main()

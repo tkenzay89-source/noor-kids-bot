@@ -1,0 +1,18 @@
+# Docker'siz ishga tushirish uchun systemd xizmati.
+# O'rnatish: sudo cp deploy/noorbot.service /etc/systemd/system/
+#            sudo systemctl daemon-reload && sudo systemctl enable --now noorbot
+[Unit]
+Description=Noor Kids Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=noorbot
+WorkingDirectory=/opt/noor-kids-bot
+EnvironmentFile=/opt/noor-kids-bot/.env
+ExecStart=/opt/noor-kids-bot/.venv/bin/python -m noorbot
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

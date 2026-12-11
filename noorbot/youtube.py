@@ -1,0 +1,127 @@
+"""YouTube Data API (yuklash, kanal ma'lumoti) va YouTube Analytics API."""
+from __future__ import annotations
+
+import logging
+from datetime import date, timedelta
+from pathlib import Path
+
+from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+
+from .config import Config
+
+log = logging.getLogger(__name__)
+
+SCOPES = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
+]
+
+
+class YouTube:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+
+    def _creds(self) -> Credentials:
+        path: Path = self.cfg.youtube_token_file
+        if not path.exists():
+            raise RuntimeError(
+                f"{path} topilmadi. Avval scripts/get_youtube_token.py ni ishga tushiring."
+            )
+        creds = Credentials.from_authorized_user_file(str(path), SCOPES)
+        if not creds.valid and creds.refresh_token:
+            creds.refresh(Request())
+            path.write_text(creds.to_json())
+        return creds
+
+    def _yt(self):
+        return build("youtube", "v3", credentials=self._creds(), cache_discovery=False)
+
+    def _analytics(self):
+        return build("youtubeAnalytics", "v2", credentials=self._creds(), cache_discovery=False)
+
+    # ---------- yuklash ----------
+    def upload(self, path: Path, title: str, description: str, tags: list[str]) -> str:
+        body = {
+            "snippet": {
+                "title": title[:100],
+                "description": description[:4900],
+                "tags": tags[:15],
+                "categoryId": "27",  # Education
+                "defaultLanguage": "uz",
+                "defaultAudioLanguage": "uz",
+            },
+            "status": {
+                "privacyStatus": self.cfg.privacy_status,
+                "selfDeclaredMadeForKids": self.cfg.made_for_kids,
+                "containsSyntheticMedia": True,  # AI ovoz/rasm ishlatilgani haqida ochiq bildirish
+            },
+        }
+        media = MediaFileUpload(str(path), mimetype="video/mp4", chunksize=8 * 1024 * 1024,
+                                resumable=True)
+        request = self._yt().videos().insert(part="snippet,status", body=body, media_body=media)
+        response = None
+        while response is None:
+            _, response = request.next_chunk()
+        video_id = response["id"]
+        log.info("Yuklandi: %s", video_id)
+        return video_id
+
+    # ---------- statistika ----------
+    def channel(self) -> dict:
+        resp = self._yt().channels().list(part="snippet,statistics", mine=True).execute()
+        items = resp.get("items", [])
+        if not items:
+            raise RuntimeError("Bu Google akkauntda YouTube kanal topilmadi.")
+        item = items[0]
+        stats = item["statistics"]
+        return {
+            "id": item["id"],
+            "title": item["snippet"]["title"],
+            "subscribers": int(stats.get("subscriberCount", 0)),
+            "views": int(stats.get("viewCount", 0)),
+            "videos": int(stats.get("videoCount", 0)),
+        }
+
+    def weekly(self, days: int = 7) -> dict:
+        end = date.today() - timedelta(days=1)  # Analytics ma'lumoti 1-2 kun kechikadi
+        start = end - timedelta(days=days - 1)
+        metrics = ("views,likes,comments,shares,subscribersGained,subscribersLost,"
+                   "estimatedMinutesWatched,averageViewDuration")
+        api = self._analytics()
+
+        def q(start_d: date, end_d: date) -> dict:
+            r = api.reports().query(ids="channel==MINE", startDate=start_d.isoformat(),
+                                    endDate=end_d.isoformat(), metrics=metrics).execute()
+            headers = [h["name"] for h in r.get("columnHeaders", [])]
+            row = (r.get("rows") or [[0] * len(headers)])[0]
+            return dict(zip(headers, row))
+
+        current = q(start, end)
+        previous = q(start - timedelta(days=days), start - timedelta(days=1))
+
+        top = api.reports().query(
+            ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(),
+            metrics="views,likes,comments,averageViewDuration", dimensions="video",
+            sort="-views", maxResults=5,
+        ).execute()
+        top_rows = top.get("rows") or []
+        titles = {}
+        if top_rows:
+            ids = ",".join(r[0] for r in top_rows)
+            vids = self._yt().videos().list(part="snippet", id=ids).execute()
+            titles = {v["id"]: v["snippet"]["title"] for v in vids.get("items", [])}
+        top_videos = [
+            {"title": titles.get(r[0], r[0]), "views": r[1], "likes": r[2], "comments": r[3],
+             "avg_view_sec": r[4]}
+            for r in top_rows
+        ]
+        return {
+            "period": f"{start.isoformat()} — {end.isoformat()}",
+            "this_week": current,
+            "previous_week": previous,
+            "top_videos": top_videos,
+        }
