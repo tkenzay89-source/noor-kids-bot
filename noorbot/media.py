@@ -73,12 +73,38 @@ def tts(cfg: Config, text: str, out: Path) -> Path:
 # ---------------- Rasm ----------------
 
 def generate_image(cfg: Config, prompt: str, out: Path, seed_text: str) -> Path:
-    if cfg.openai_api_key:
+    makers = {"gemini": _gemini_image, "openai": _openai_image}
+    maker = makers.get(cfg.image_provider)
+    if maker:
         try:
-            return _openai_image(cfg, prompt, out)
+            return maker(cfg, prompt, out)
         except Exception as exc:  # rasm chiqmasa ham video to'xtamasin
             log.warning("Rasm generatsiyasi o'xshamadi, zaxira fon ishlatiladi: %s", exc)
     return fallback_image(out, seed_text)
+
+
+def _gemini_image(cfg: Config, prompt: str, out: Path) -> Path:
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=cfg.gemini_api_key)
+    resp = client.models.generate_content(
+        model=cfg.gemini_image_model,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_modalities=["IMAGE"],
+            image_config=types.ImageConfig(aspect_ratio="9:16"),
+        ),
+    )
+    for cand in resp.candidates or []:
+        for part in (cand.content.parts if cand.content else None) or []:
+            if part.inline_data and part.inline_data.data:
+                tmp = out.with_suffix(".raw")
+                tmp.write_bytes(part.inline_data.data)
+                _cover(Image.open(tmp)).save(out)
+                tmp.unlink(missing_ok=True)
+                return out
+    raise RuntimeError("Gemini rasm qaytarmadi")
 
 
 def _openai_image(cfg: Config, prompt: str, out: Path) -> Path:

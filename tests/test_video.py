@@ -19,7 +19,9 @@ def main() -> None:
     media.tts = fake_tts
     tmp = Path(tempfile.mkdtemp())
     cfg = Config(
-        telegram_token="x", owner_id=1, anthropic_api_key="x", claude_model="x",
+        telegram_token="x", owner_id=1, llm_provider="gemini", anthropic_api_key="",
+        claude_model="x", gemini_api_key="", gemini_text_model="x", gemini_image_model="x",
+        image_provider="none", video_seconds="10-15",
         elevenlabs_api_key="x", elevenlabs_voice_id="x", elevenlabs_model="x",
         openai_api_key="", openai_image_model="x", channel_name="Noor Kids",
         channel_language="uz", channel_topic="t", timezone=ZoneInfo("Asia/Tashkent"),

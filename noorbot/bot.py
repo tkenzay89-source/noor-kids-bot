@@ -208,7 +208,7 @@ class NoorBot:
             await self.say("⏳ Oldingi video hali tayyorlanmoqda, tugagach boshlayman...")
         async with self.gen_lock:
             await self.say(f"🎬 Video tayyorlanmoqda: <b>{html.escape(topic)}</b>\n"
-                           "(ssenariy → ovoz → rasmlar → montaj, 2-5 daqiqa)")
+                           "(ssenariy → ovoz → rasmlar → montaj, 1-3 daqiqa)")
             try:
                 script = await self.ai.write_script(topic)
                 stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

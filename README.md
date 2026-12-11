@@ -1,9 +1,11 @@
 # Noor Kids bot 🌙
 
-Telegram orqali boshqariladigan AI yordamchi. U **Noor Kids** YouTube kanali uchun:
+Telegram orqali boshqariladigan AI yordamchi. U **Noor Kids** YouTube kanali uchun
+muslim va muslima bolajonlarga shar'iy odob-axloqni o'rgatadigan **10-15 soniyalik** Shorts tayyorlaydi:
 
 1. **Mavzu topadi**: kanalga mos, takrorlanmaydigan Shorts g'oyalarini beradi.
-2. **Shorts video yasaydi**: ssenariyni Claude yozadi, ovozni ElevenLabs beradi, rasmlarni AI chizadi, ffmpeg 9:16 vertikal video qilib yig'adi.
+2. **Shorts video yasaydi**: ssenariyni Gemini (yoki Claude) yozadi, ovozni ElevenLabs beradi, rasmlarni Gemini chizadi
+   (har videoda bir xil qahramonlar: Ali va Zahro), ffmpeg 9:16 vertikal video qilib yig'adi.
 3. **Siz belgilagan vaqtda YouTube'ga joylaydi** (masalan, har kuni 09:00 va 18:00 da).
 4. **Har yakshanba hisobot yuboradi**: obunachilar, ko'rishlar, layk, izohlar, o'tgan haftaga solishtirish va kanalni o'stirish bo'yicha takliflar.
 
@@ -37,9 +39,9 @@ Shunday qilib, har bir videoni joylashdan oldin ko'rib chiqasiz.
 |---|---|---|
 | Telegram bot token | @BotFather (✅ qilingan) | ha |
 | Telegram ID raqamingiz | @userinfobot ga `/start` yozing | ha |
-| Claude API kaliti | [console.anthropic.com](https://console.anthropic.com) → API Keys (balansga pul qo'ying) | ha |
+| Google AI Studio (Gemini) kaliti | [aistudio.google.com/apikey](https://aistudio.google.com/apikey). Ssenariy va rasmlar uchun. Rasm chizish uchun AI Studio'da billing yoqilgan bo'lishi kerak bo'lishi mumkin | ha |
 | ElevenLabs kaliti va ovoz ID | [elevenlabs.io](https://elevenlabs.io) → API Keys; Voice Library'dan bolalarga yoqadigan ovoz tanlab, ID sini oling | ha |
-| OpenAI kaliti (rasm uchun) | [platform.openai.com](https://platform.openai.com) → API keys | yo'q, lekin tavsiya. Bo'lmasa, rasm o'rniga rangli fon chiqadi |
+| Claude yoki OpenAI kaliti | ixtiyoriy: `ANTHROPIC_API_KEY` qo'yilsa ssenariyni Claude yozadi | yo'q |
 | Google OAuth `client_secret.json` | Google Cloud → APIs & Services → Credentials → Desktop client → Download JSON (✅ client yaratilgan) | ha |
 
 Google Cloud'da **YouTube Data API v3** va **YouTube Analytics API** yoqilgan bo'lishi kerak (APIs & Services → Library).
@@ -118,7 +120,7 @@ journalctl -u noorbot -f
 - **Kunlik limit:** YouTube API standart kvotasi kuniga ~6 ta video yuklashga yetadi. Kuniga 1-3 ta Shorts uchun bemalol.
 - **Bolalar uchun:** videolar "Made for kids" deb belgilanadi (`MADE_FOR_KIDS=true`). Bunda izohlar yopiladi va
   hisobotda izohlar 0 bo'lishi normal. AI ishlatilgani ham YouTube'ga ochiq bildiriladi.
-- **Diniy to'g'rilik:** ssenariy yozishda Claude'ga payg'ambarlar va farishtalarni tasvirlamaslik, faqat ishonchli
+- **Diniy to'g'rilik:** ssenariy yozishda AI'ga payg'ambarlar va farishtalarni tasvirlamaslik, faqat ishonchli
   manbalarga tayanish buyurilgan. Shunga qaramay, har bir videoni joylashdan oldin ko'rib chiqing,
   ayniqsa oyat va duolarni. `/auto on` ni faqat bunga ishonch hosil qilgandan keyin yoqing.
 - **Kanal mavzusi va tili** `.env` dagi `CHANNEL_TOPIC` va `CHANNEL_LANGUAGE` da. Xohlasangiz o'zgartiring.
@@ -127,9 +129,9 @@ journalctl -u noorbot -f
 
 ## Taxminiy xarajat (1 ta video)
 
-- Claude: bir necha sent
-- ElevenLabs: ~40 soniya matn (Starter tarifi oyiga ~30 ta videoga yetadi)
-- OpenAI rasm: 5-7 ta rasm, sifatga qarab ~0,1–1$
+- Gemini matn: deyarli bepul (bir necha sent)
+- Gemini rasm: 3 ta rasm, ~0,1–0,2$
+- ElevenLabs: ~15 soniya matn (Starter tarifi oyiga 100+ videoga yetadi)
 - Server: oyiga ~5$
 
 ## Tekshirish (kalitlarsiz)
@@ -143,7 +145,7 @@ python -m tests.test_video   # ovoz va rasm o'rniga sinov fayllari bilan video y
 ```
 noorbot/
   bot.py      – Telegram buyruqlari, jadval (har kungi joylash, haftalik hisobot)
-  ai.py       – Claude: mavzular, ssenariy, haftalik tahlil
+  ai.py       – Gemini/Claude: mavzular, ssenariy, haftalik tahlil
   media.py    – ElevenLabs ovoz, rasm, ffmpeg montaj (1080x1920)
   youtube.py  – yuklash, kanal statistikasi, Analytics
   db.py       – SQLite (data/noorbot.sqlite3)

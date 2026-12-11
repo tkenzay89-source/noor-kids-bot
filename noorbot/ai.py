@@ -1,4 +1,4 @@
-"""Claude bilan ishlash: mavzu g'oyalari, video ssenariysi, haftalik tahlil."""
+"""Matn AI (Claude yoki Gemini): mavzu g'oyalari, video ssenariysi, haftalik tahlil."""
 from __future__ import annotations
 
 import json
@@ -23,6 +23,12 @@ Qat'iy qoidalar (bolalar uchun islomiy kontent):
 IMAGE_STYLE = (
     "cute soft 2D children's book illustration, warm pastel colors, rounded shapes, "
     "gentle lighting, no text, no letters, no watermark, vertical 9:16 composition"
+)
+# Har videoda bir xil qahramonlar: tomoshabin ularni taniydi va kanalga bog'lanadi.
+CHARACTERS = (
+    "Recurring characters: Ali, a cheerful 6-year-old Muslim boy with a small white kufi cap "
+    "and a light green tunic; Zahro, his 6-year-old sister in a modest soft pink hijab and "
+    "long dress. Same look in every image."
 )
 
 IDEAS_SCHEMA = {
@@ -88,7 +94,12 @@ class AIError(RuntimeError):
 class AI:
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        self.client = anthropic.AsyncAnthropic(api_key=cfg.anthropic_api_key)
+        if cfg.llm_provider == "claude":
+            self.client = anthropic.AsyncAnthropic(api_key=cfg.anthropic_api_key)
+        else:
+            from google import genai
+
+            self.gemini = genai.Client(api_key=cfg.gemini_api_key)
 
     def _system(self) -> str:
         return (
@@ -99,6 +110,28 @@ class AI:
         )
 
     async def _json(self, prompt: str, schema: dict, effort: str = "medium") -> dict:
+        if self.cfg.llm_provider == "gemini":
+            return await self._gemini_json(prompt, schema)
+        return await self._claude_json(prompt, schema, effort)
+
+    async def _gemini_json(self, prompt: str, schema: dict) -> dict:
+        from google.genai import types
+
+        response = await self.gemini.aio.models.generate_content(
+            model=self.cfg.gemini_text_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=self._system(),
+                response_mime_type="application/json",
+                response_json_schema=schema,
+            ),
+        )
+        if not response.text:
+            raise AIError("Gemini javob bermadi (xavfsizlik filtri bo'lishi mumkin). "
+                          "Boshqa mavzu tanlang.")
+        return json.loads(response.text)
+
+    async def _claude_json(self, prompt: str, schema: dict, effort: str) -> dict:
         response = await self.client.beta.messages.create(
             model=self.cfg.claude_model,
             max_tokens=16000,
@@ -125,7 +158,8 @@ class AI:
         recent_txt = "\n".join(f"- {t}" for t in recent) or "(hali yo'q)"
         prompt = (
             f"Kanal uchun {count} ta yangi YouTube Shorts mavzusini taklif qil.\n"
-            "Har biri 30-50 soniyalik bitta qisqa video uchun yetarli, aniq va qiziqarli bo'lsin. "
+            f"Har biri {self.cfg.video_seconds} soniyalik bitta juda qisqa video uchun: bitta aniq "
+            "odob yoki bitta qisqa duo, bolalarga qiziq kundalik vaziyat orqali. "
             "Bolalar va ota-onalar qidiradigan, mavsumga mos (hozirgi sana, yaqin bayramlar) "
             "mavzularni tanla.\n"
             f"Avval ishlatilgan mavzular (takrorlama):\n{recent_txt}\n"
@@ -138,15 +172,18 @@ class AI:
     async def write_script(self, topic: str) -> dict:
         prompt = (
             f"Mavzu: {topic}\n\n"
-            "Shu mavzuda 35-50 soniyalik vertikal YouTube Shorts ssenariysini yoz.\n"
-            "- 5-7 ta sahna. Birinchi sahna kuchli savol yoki qiziq fakt bilan boshlansin.\n"
-            "- narration: diktor o'qiydigan matn, sahna boshiga 1-2 qisqa gap.\n"
+            f"Shu mavzuda {self.cfg.video_seconds} soniyalik vertikal YouTube Shorts ssenariysini yoz.\n"
+            "- Faqat 3 ta sahna, jami 25-35 so'z (sekin, mehribon o'qilganda "
+            f"{self.cfg.video_seconds} soniya).\n"
+            "- 1-sahna: qiziq savol yoki vaziyat (Ali yoki Zahro nima qilsin?). "
+            "2-sahna: to'g'ri odob va sababi (bo'lsa, qisqa duo). "
+            "3-sahna: bir jumlali xulosa va 'Obuna bo'ling!'.\n"
+            "- narration: diktor o'qiydigan matn, sahna boshiga 1-2 juda qisqa gap.\n"
             "  Arabcha so'z yoki duo bo'lsa, lotin harflarida o'qilishini yoz (masalan: Bismillah).\n"
             "- caption: ekranda chiqadigan 2-6 so'zlik yozuv.\n"
-            f"- image_prompt: rasm uchun INGLIZ tilida tavsif. Uslub: {IMAGE_STYLE}. "
+            f"- image_prompt: rasm uchun INGLIZ tilida tavsif. Uslub: {IMAGE_STYLE}. {CHARACTERS} "
             "Qoidalarga ko'ra payg'ambar, farishta, sahoba yuzi yoki gavdasi bo'lmasin; "
             "bolalar qahramon bo'lsa, ular odobli kiyingan bo'lsin.\n"
-            "- Oxirgi sahna: qisqa xulosa va 'Obuna bo'ling' degan mehribon chaqiriq.\n"
             "- title: 60 belgidan qisqa, qiziq sarlavha, oxirida #shorts.\n"
             "- description: 2-3 gap + 3-5 xeshteg.\n"
             "- tags: 8-12 ta kalit so'z."
