@@ -70,6 +70,8 @@ class NoorBot:
         self.app.add_handler(MessageHandler(
             filters.TEXT & filters.Regex(r"^https?://localhost"), self._owner_only(self.on_oauth_reply)))
         self.app.add_handler(CallbackQueryHandler(self.on_button))
+        # Tanilmagan har qanday xabar: egasiga yo'l-yo'riq beramiz ("youtube" kabi slashsiz yozilsa ham).
+        self.app.add_handler(MessageHandler(filters.ALL, self._owner_only(self.on_other)))
         self.app.add_error_handler(self.on_error)
         self.app.post_init = self._post_init
 
@@ -99,6 +101,7 @@ class NoorBot:
                     f"🔐 Siz bot egasi sifatida saqlandingiz (ID: <code>{uid}</code>). "
                     "Endi bot faqat sizga javob beradi.")
             if uid != self.owner_id:
+                log.info("Begona foydalanuvchi xabari e'tiborsiz qoldirildi")
                 return
             await fn(update, ctx)
         return wrapper
@@ -213,6 +216,16 @@ class NoorBot:
             f"📺 <b>{html.escape(ch['title'])}</b>\n"
             f"👥 Obunachilar: {ch['subscribers']:,}\n"
             f"👁 Ko'rishlar: {ch['views']:,}\n🎞 Videolar: {ch['videos']}")
+
+    async def on_other(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        text = (update.message.text or "").strip().lstrip("/").lower() if update.message else ""
+        aliases = {"youtube": self.cmd_youtube, "help": self.cmd_help, "start": self.cmd_help,
+                   "queue": self.cmd_queue, "stats": self.cmd_stats, "report": self.cmd_report}
+        if text.split(" ")[0] in aliases:
+            ctx.args = text.split()[1:]
+            await aliases[text.split(" ")[0]](update, ctx)
+        elif update.message:
+            await update.message.reply_text("Tushunmadim 🙂 Buyruqlar ro'yxati: /help")
 
     async def cmd_youtube(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not self.cfg.google_client_secret:
