@@ -297,6 +297,9 @@ CHARACTER_PROMPTS = {
     "zahro": ("Character reference sheet, full body, front view, plain soft cream background: Zahro, a sweet "
               "5-year-old Muslim girl with big brown eyes, soft pink hijab covering her hair, cream floral long "
               "dress, cute 3D Pixar-style cartoon, soft studio lighting, no text."),
+    "mom": ("Character reference sheet, full body, front view, plain soft cream background: a young kind "
+            "Muslim mother with fair light skin, long beige hijab, long cream dress, cute 3D Pixar-style "
+            "cartoon, soft studio lighting, no text."),
 }
 
 
@@ -340,37 +343,78 @@ def character_refs(cfg: Config) -> list[Path]:
     return paths
 
 
-def build_omni_video(cfg: Config, script: dict, workdir: Path) -> Path:
-    """Gemini Omni Flash bilan ovozli, harakatli 9:16 multfilm yaratadi."""
-    workdir.mkdir(parents=True, exist_ok=True)
+def story_refs(cfg: Config, scenes: list[str]) -> list[Path]:
+    """Ali va Zahro doim; Oyi rasmi faqat hikoyada bo'lsa (aks holda fonda paydo bo'lib qoladi)."""
     refs = character_refs(cfg)
-    parts: list[dict] = [
+    if not any("<IMAGE_REF_2>" in s for s in scenes):
+        refs = refs[:2]
+    return refs
+
+
+def build_omni_video(cfg: Config, script: dict, workdir: Path) -> Path:
+    """Gemini Omni Flash bilan ovozli 9:16 multfilm: 1-sahna yaratiladi, keyingilari shu videoni
+    davom ettiradi (previous_interaction_id), natijada ~30 soniyalik bitta hikoya chiqadi."""
+    workdir.mkdir(parents=True, exist_ok=True)
+    scenes = script.get("scenes") or [script["video_prompt"]]
+    refs = story_refs(cfg, scenes)
+    ref_parts: list[dict] = [
         {"type": "image", "data": base64.b64encode(p.read_bytes()).decode(), "mime_type": "image/png"}
         for p in refs
     ]
-    parts.append({"type": "text", "text": script["video_prompt"]})
     client = _omni_client(cfg)
-    last_exc: Exception | None = None
-    for attempt in range(2):
-        try:
-            interaction = client.interactions.create(
-                model=cfg.omni_model, input=parts,
-                response_format={"type": "video", "aspect_ratio": "9:16",
-                                 "resolution": cfg.omni_resolution},
-            )
-            video = interaction.output_video
-            raw = base64.b64decode(video.data) if isinstance(video.data, str) else video.data
-            break
-        except Exception as exc:  # vaqtinchalik xato bo'lsa bir marta qayta urinamiz
-            last_exc = exc
-            log.warning("Omni urinish %d xato: %s", attempt + 1, exc)
-    else:
-        raise RuntimeError(f"Video yaratilmadi: {last_exc}")
-    raw_path = workdir / "omni.mp4"
-    raw_path.write_bytes(raw)
+    fmt = {"type": "video", "aspect_ratio": "9:16", "resolution": cfg.omni_resolution}
+    prev_id = None
+    clips: list[Path] = []
+    for i, scene in enumerate(scenes):
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                kwargs = {"model": cfg.omni_model, "response_format": fmt,
+                          "input": ref_parts + [{"type": "text", "text": scene}]}
+                if prev_id:
+                    kwargs["previous_interaction_id"] = prev_id
+                interaction = client.interactions.create(**kwargs)
+                video = interaction.output_video
+                raw = base64.b64decode(video.data) if isinstance(video.data, str) else video.data
+                break
+            except Exception as exc:  # vaqtinchalik xato bo'lsa bir marta qayta urinamiz
+                last_exc = exc
+                log.warning("Omni %d-sahna, urinish %d xato: %s", i + 1, attempt + 1, exc)
+        else:
+            if clips:  # oldingi sahnalar tayyor bo'lsa, borini ishlatamiz
+                log.warning("%d-sahna yaratilmadi, %d sahna bilan davom etamiz", i + 1, len(clips))
+                break
+            raise RuntimeError(f"Video yaratilmadi: {last_exc}")
+        prev_id = interaction.id
+        clip = workdir / f"omni{i + 1}.mp4"
+        clip.write_bytes(raw)
+        clips.append(clip)
     final = workdir / "final.mp4"
-    # Telegram va YouTube uchun standart format, tez ochilishi uchun faststart.
-    _run(["ffmpeg", "-y", "-i", str(raw_path), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-          "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(final)])
-    raw_path.unlink(missing_ok=True)
+    _join_clips(clips, final)
+    for c in clips:
+        c.unlink(missing_ok=True)
     return final
+
+
+def _duration(path: Path) -> float:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                          str(path)], capture_output=True, text=True, check=True).stdout
+    return float(out.strip() or 0)
+
+
+def _join_clips(clips: list[Path], final: Path) -> None:
+    """Davom ettirilgan klip butun videoni qaytarsa (oldingisidan ancha uzun), oxirgisini olamiz;
+    aks holda har klip faqat davomi bo'ladi va ularni ketma-ket ulaymiz."""
+    durs = [_duration(c) for c in clips]
+    whole = len(clips) > 1 and durs[-1] > durs[0] + 3
+    enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(final)]
+    if len(clips) == 1 or whole:
+        _run(["ffmpeg", "-y", "-i", str(clips[-1])] + enc)
+        return
+    inputs: list[str] = []
+    for c in clips:
+        inputs += ["-i", str(c)]
+    n = len(clips)
+    chain = "".join(f"[{i}:v:0][{i}:a:0]" for i in range(n)) + f"concat=n={n}:v=1:a=1[v][a]"
+    _run(["ffmpeg", "-y"] + inputs + ["-filter_complex", chain, "-map", "[v]", "-map", "[a]"] + enc)

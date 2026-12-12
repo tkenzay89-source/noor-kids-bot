@@ -50,6 +50,9 @@ async def run(loop_minutes: float = 0) -> None:
     bot = NoorBot(cfg)
     app = bot.app
     await app.initialize()
+    if not bot.db.get("migr_daily1"):  # egasi qarori: kuniga 1 ta video, 18:00 da
+        bot.db.set("post_times", ["18:00"])
+        bot.db.set("migr_daily1", True)
     deadline = time.monotonic() + loop_minutes * 60
     last_save = time.monotonic()
     try:

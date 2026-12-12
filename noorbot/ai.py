@@ -83,9 +83,9 @@ OMNI_SCHEMA = {
         "description": {"type": "string"},
         "tags": {"type": "array", "items": {"type": "string"}},
         "narration": {"type": "string"},
-        "video_prompt": {"type": "string"},
+        "scenes": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["title", "description", "tags", "narration", "video_prompt"],
+    "required": ["title", "description", "tags", "narration", "scenes"],
     "additionalProperties": False,
 }
 
@@ -193,57 +193,59 @@ class AI:
         return data["ideas"][:count]
 
     async def write_omni_script(self, topic: str) -> dict:
-        """Gemini Omni uchun bitta 10 soniyalik multfilm sahnasi."""
+        """Gemini Omni uchun ~30 soniyalik, 3 sahnali to'liq hikoya (har sahna ~10 s, bitta davomli video)."""
         lang = self.cfg.video_language
         brand = self.cfg.brand
         prompt = (
             f"Topic: {topic}\n\n"
-            f"Write ONE ~10-second vertical YouTube Short (Islamic cartoon for kids) in {lang}.\n"
+            f"Write ONE ~30-second vertical YouTube Short (Islamic cartoon for kids) in {lang}: a complete little "
+            "story from beginning to end, told in exactly 3 scenes of ~10 seconds that continue one another.\n"
+            "Story shape (like our best video 'Helping Mom'): scene 1 = hook + small everyday problem or situation "
+            "(a child notices something, makes a mistake, or has a choice); scene 2 = the child does the right "
+            "Islamic manner, a family member reacts warmly; scene 3 = happy ending, then a child looks at the "
+            "camera and says the lesson in one short sentence, everyone smiles and waves goodbye.\n"
+            "Characters (refer to them ONLY with these tags, and in every scene say 'keep faces, fair light skin, "
+            "hair and clothes exactly identical to the reference images'): <IMAGE_REF_0> = Ali, 6-year-old boy, "
+            "fair light skin, white kufi, light green thobe; <IMAGE_REF_1> = Zahro, his 5-year-old little sister, "
+            "fair light skin, soft pink hijab, cream floral dress; <IMAGE_REF_2> = Mom, fair light skin, beige "
+            "hijab, long cream dress (only if the story needs her). Use 2-3 characters. No dad, no other people.\n"
+            "Dialogue: no narrator; the characters talk to each other. Per scene at most 2 short lines, total "
+            "about 35-50 words. Short, simple, common English words; Arabic phrases in simple Latin letters and "
+            "never with English endings (no 'Allah's').\n"
             "Return:\n"
-            "- narration: all spoken lines in order, max 18 words total, at most 2 lines. Format each line "
-            "as 'Speaker: text'. Usually: one short line by ONE on-screen character (e.g. Ali: \"Bismillah!\") "
-            "and one warm narrator line teaching the manner. Short simple English words only; Arabic phrases in "
-            "simple Latin letters and never with English endings (no 'Allah's').\n"
-            "- video_prompt: a detailed ENGLISH prompt for an AI video model. Include: "
-            "'Cute colorful 3D Pixar-style Islamic cartoon for young children, vertical 9:16, about 10 seconds'; "
-            "'ONE continuous shot, no scene cuts, no camera jumps' (only slow gentle push-in / pull-out); the setting; "
-            "the characters <IMAGE_REF_0> (Ali, 6-year-old Muslim boy, fair light skin, white kufi, "
-            "light green thobe) and/or <IMAGE_REF_1> (Zahro, 5-year-old little girl, fair light skin, soft pink "
-            "hijab, cream floral dress) — refer to them exactly with these tags and say 'keep their faces, "
-            "fair light skin tone, hair and clothes exactly identical to the reference images, do not make "
-            "their skin darker or tanned'.\n"
-            "  SPEECH TIMELINE (most important, the speaker and lips must never get mixed up): write a strict "
-            "timeline with seconds, e.g. '0-1s: no speech, Ali walks to the table. 1-3s: ONLY Ali speaks, "
-            "facing the camera, his lips move: \"Bismillah!\" — Zahro's mouth stays closed. 3-9s: off-screen "
-            "narrator voice-over (nobody on screen moves their lips): \"...\". 9-10s: everyone smiles, no "
-            "speech.' Rules: never two voices at the same time; an on-screen character's line is said by that "
-            "character only; during that line the camera slowly pushes in to a medium close-up of the speaker's "
-            "face (facing the camera) so the lips clearly move in sync with every word; the narrator is never lip-synced by any "
-            "character; characters who are not speaking keep their mouths closed. If an adult (mom, dad) "
-            "appears, they do NOT speak — use the narrator instead.\n"
-            f"  Voices: narrator = warm gentle female voice, native {lang} speaker (for English: clear standard "
-            "American English), slow, clear diction, every word pronounced correctly; "
-            f"Ali = high, sweet voice of a real 6-year-old little boy; Zahro = very high, tiny, sweet voice of a "
-            "real 5-year-old little girl (a small child, NEVER an adult woman's voice); children speak "
-            f"native {lang} with clear correct pronunciation. Use only "
-            "short, simple, common words that are easy to pronounce. Never add English endings to Arabic words "
-            "(write 'Allah loves it', not 'Allah's love'). Say explicitly that all speech is in {lang}; soft cheerful "
-            "background music; 'Bright clean animation, no text or letters on screen.'\n"
-            "  Never show prophets, angels or sacred figures; adults (mom, dad) only if needed, modestly dressed.\n"
+            "- scenes: exactly 3 detailed ENGLISH prompts for an AI video model, one per scene. Scene 1 starts with "
+            "'Cute colorful 3D Pixar-style Islamic cartoon for young children, vertical 9:16, about 10 seconds'. "
+            "Scenes 2 and 3 start with 'Continue the same video seamlessly for about 10 more seconds, same "
+            "style, same place unless the story moves, same characters'. Each scene: ONE continuous shot, no cuts "
+            "inside the scene, gentle camera; and a strict SPEECH TIMELINE in seconds, e.g. '0-2s: no speech, ... "
+            "2-4s: ONLY Ali speaks, facing the camera in a medium close-up, his lips move: \"...\" — everyone "
+            "else keeps their mouth closed. 5-8s: ONLY Mom speaks ...'. Never two voices at once; the speaker's "
+            "face is clearly visible; non-speakers keep mouths closed. Voices (say it in every scene): Ali = high "
+            "sweet voice of a real 6-year-old little boy; Zahro = very high, tiny, sweet voice of a real "
+            "5-year-old little girl (NEVER an adult woman's voice); Mom = warm gentle young woman's voice; all "
+            f"speak native {lang} (for English: clear standard American English), slowly and clearly, every word "
+            "pronounced correctly. Soft cheerful background music; 'Bright clean animation, no text or letters "
+            "on screen.' Never show prophets, angels or sacred figures.\n"
+            "- narration: all spoken lines of the whole video in order, one per line as 'Speaker: text'.\n"
             f"- title: like '<Lesson in {lang}> <emoji> | Islamic Cartoon for Kids | {brand} #Shorts' "
             "(max 90 chars).\n"
             f"- description: 1-2 sentences in {lang} + hashtags #{brand.replace(' ', '')} #MuslimKids "
             "#IslamicCartoon #IslamForKids #KidsShorts.\n"
             "- tags: 8-12 keywords."
         )
-        return await self._json(prompt, OMNI_SCHEMA, effort="high")
+        data = await self._json(prompt, OMNI_SCHEMA, effort="high")
+        data["scenes"] = [x for x in data.get("scenes", []) if x.strip()][:3]
+        if not data["scenes"]:
+            raise AIError("Ssenariyda sahnalar yo'q.")
+        data["video_prompt"] = "\n\n".join(f"SCENE {i + 1}: {x}" for i, x in enumerate(data["scenes"]))
+        return data
 
     async def check_omni_video(self, path: Path, script: dict) -> dict:
         """Tayyor videoni Gemini ko'radi: gapirayotgan qahramon va lab harakati to'g'rimi."""
         from google.genai import types
 
-        from .media import character_refs
-        refs = character_refs(self.cfg)
+        from .media import story_refs
+        refs = story_refs(self.cfg, script.get("scenes") or [script["video_prompt"]])
         prompt = (
             "You are a strict quality checker for a 10-second kids cartoon. Planned speech:\n"
             f"{script['narration']}\n\nPlanned scene:\n{script['video_prompt']}\n\n"
