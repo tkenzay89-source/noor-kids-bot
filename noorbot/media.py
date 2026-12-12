@@ -418,3 +418,94 @@ def _join_clips(clips: list[Path], final: Path) -> None:
     n = len(clips)
     chain = "".join(f"[{i}:v:0][{i}:a:0]" for i in range(n)) + f"concat=n={n}:v=1:a=1[v][a]"
     _run(["ffmpeg", "-y"] + inputs + ["-filter_complex", chain, "-map", "[v]", "-map", "[a]"] + enc)
+
+
+# ---------------- haftalik to'plam (oddiy uzun video, 16:9) ----------------
+COMP_W, COMP_H, COMP_FPS = 1280, 720, 30
+# Telegram bot 50 MB dan katta faylni yubora olmaydi: bitreytni shunga moslaymiz.
+TELEGRAM_LIMIT_MB = 45
+
+
+def _card(text_big: str, text_small: str, out: Path) -> None:
+    """Sarlavha kartochkasi: yumshoq gradient fon, o'rtada matn (bepul, PIL bilan)."""
+    top, bottom = (255, 244, 214), (214, 240, 222)
+    img = Image.new("RGB", (COMP_W, COMP_H))
+    px = img.load()
+    for y in range(COMP_H):
+        t = y / COMP_H
+        row = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+        for x in range(COMP_W):
+            px[x, y] = row
+    draw = ImageDraw.Draw(img)
+    for text, size, y, color in ((text_big, 64, COMP_H * 0.40, (60, 90, 60)),
+                                 (text_small, 36, COMP_H * 0.62, (110, 110, 90))):
+        if not text:
+            continue
+        font = _font(size)
+        lines = textwrap.wrap(text, width=int(COMP_W / (size * 0.55)))
+        yy = y - (len(lines) - 1) * size * 0.6
+        for line in lines:
+            w = draw.textlength(line, font=font)
+            draw.text(((COMP_W - w) / 2, yy), line, font=font, fill=color)
+            yy += size * 1.2
+    img.save(out)
+
+
+def _card_clip(image: Path, seconds: float, out: Path) -> None:
+    _run(["ffmpeg", "-y", "-loop", "1", "-t", f"{seconds}", "-i", str(image),
+          "-f", "lavfi", "-t", f"{seconds}", "-i", "anullsrc=r=44100:cl=stereo",
+          "-vf", f"scale={COMP_W}:{COMP_H},fps={COMP_FPS},format=yuv420p,fade=in:0:10,"
+                 f"fade=out:st={seconds - 0.4}:d=0.4",
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-ar", "44100",
+          "-ac", "2", "-shortest", str(out)])
+
+
+def _wide_clip(src: Path, out: Path) -> None:
+    """Vertikal Shorts'ni 16:9 ga: o'rtada video, yon tomonlarda xira kattalashtirilgan fon."""
+    _run(["ffmpeg", "-y", "-i", str(src), "-filter_complex",
+          f"[0:v]split[a][b];[a]scale={COMP_W}:{COMP_H}:force_original_aspect_ratio=increase,"
+          f"crop={COMP_W}:{COMP_H},boxblur=20:2,eq=brightness=-0.05[bg];"
+          f"[b]scale=-2:{COMP_H}[fg];[bg][fg]overlay=(W-w)/2:0,fps={COMP_FPS},format=yuv420p[v];"
+          "[0:a]aresample=44100,aformat=channel_layouts=stereo[a2]",
+          "-map", "[v]", "-map", "[a2]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+          "-c:a", "aac", "-ar", "44100", "-ac", "2", str(out)])
+
+
+def build_compilation(cfg: Config, clips: list[tuple[Path, str]], workdir: Path) -> Path:
+    """Haftaning Shorts videolarini bitta 4-5 daqiqalik videoga yig'adi. Pulli AI ishlatilmaydi."""
+    workdir.mkdir(parents=True, exist_ok=True)
+    parts: list[Path] = []
+    intro = workdir / "intro.png"
+    _card(f"{cfg.brand}", "This week's Islamic stories for kids", intro)
+    parts.append(workdir / "p_intro.mp4")
+    _card_clip(intro, 4, parts[-1])
+    for i, (src, title) in enumerate(clips, 1):
+        card = workdir / f"card{i}.png"
+        _card(title, f"Story {i}", card)
+        parts.append(workdir / f"p_card{i}.mp4")
+        _card_clip(card, 2.5, parts[-1])
+        parts.append(workdir / f"p_vid{i}.mp4")
+        _wide_clip(src, parts[-1])
+    outro = workdir / "outro.png"
+    _card("Thank you for watching!", "Subscribe for a new story every day", outro)
+    parts.append(workdir / "p_outro.mp4")
+    _card_clip(outro, 6, parts[-1])
+
+    joined = workdir / "joined.mp4"
+    inputs: list[str] = []
+    for p in parts:
+        inputs += ["-i", str(p)]
+    n = len(parts)
+    chain = "".join(f"[{i}:v:0][{i}:a:0]" for i in range(n)) + f"concat=n={n}:v=1:a=1[v][a]"
+    _run(["ffmpeg", "-y"] + inputs + ["-filter_complex", chain, "-map", "[v]", "-map", "[a]",
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", str(joined)])
+    # Telegram chegarasiga sig'adigan bitreyt.
+    total = _duration(joined)
+    kbps = max(600, int(TELEGRAM_LIMIT_MB * 8192 / max(total, 1)) - 128)
+    final = workdir / "final.mp4"
+    _run(["ffmpeg", "-y", "-i", str(joined), "-c:v", "libx264", "-preset", "veryfast",
+          "-b:v", f"{kbps}k", "-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k", "-pix_fmt", "yuv420p",
+          "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(final)])
+    for p in parts + [joined, intro, outro] + list(workdir.glob("card*.png")):
+        p.unlink(missing_ok=True)
+    return final

@@ -47,6 +47,7 @@ HELP = """<b>Noor Kids boshqaruv boti</b> 🌙
 /report — haftalik hisobot va takliflar (har yakshanba 20:00 da o'zi keladi)
 """
 
+COMPILATION = "COMPILATION"  # haftalik to'plam yozuvining "topic" qiymati
 TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
 
@@ -308,6 +309,57 @@ class NoorBot:
         except Exception:
             pass
 
+    def _archive(self, vid) -> None:
+        """Joylangan Shorts'ni haftalik to'plam uchun 9 kun saqlab turadi."""
+        if vid["topic"] == COMPILATION:
+            return
+        folder = self.cfg.data_dir / "archive"
+        folder.mkdir(parents=True, exist_ok=True)
+        src = Path(vid["path"])
+        if src.exists():
+            shutil.copy2(src, folder / f"{vid['id']}.mp4")
+        old = datetime.now().timestamp() - 9 * 86400
+        for f in folder.glob("*.mp4"):
+            if f.stat().st_mtime < old:
+                f.unlink(missing_ok=True)
+
+    async def make_compilation(self) -> None:
+        """Yakshanba: haftaning videolaridan 4-5 daqiqalik to'plam (pulli AI ishlatilmaydi)."""
+        since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
+        folder = self.cfg.data_dir / "archive"
+        clips = [(folder / f"{v['id']}.mp4", (v["title"] or v["topic"]).split("|")[0].strip())
+                 for v in self.db.uploaded_since(since) if v["topic"] != COMPILATION]
+        clips = [c for c in clips if c[0].exists()]
+        if len(clips) < 3:
+            await self.say(f"📼 Haftalik to'plam uchun video kam ({len(clips)} ta), bu hafta o'tkazib yuboraman.")
+            return
+        await self.say(f"📼 Haftalik to'plam tayyorlanmoqda ({len(clips)} ta video)...")
+        workdir = self.cfg.videos_dir / ("comp-" + datetime.now().strftime("%Y%m%d"))
+        try:
+            path = await asyncio.to_thread(media.build_compilation, self.cfg, clips, workdir)
+        except Exception as exc:
+            log.exception("To'plam yasashda xato")
+            await self.say(f"❌ To'plam yasalmadi: <code>{html.escape(str(exc)[:300])}</code>")
+            return
+        brand = self.cfg.brand
+        stories = "\n".join(f"{i}. {t}" for i, (_, t) in enumerate(clips, 1))
+        meta = {
+            "title": f"Islamic Cartoons for Kids 🌙 {len(clips)} Stories About Good Manners | {brand}",
+            "description": (f"This week's Islamic stories for kids with Ali and Zahro:\n{stories}\n\n"
+                            f"A new story every day! #{brand.replace(' ', '')} #MuslimKids "
+                            "#IslamicCartoon #IslamForKids #KidsCartoon"),
+            "tags": ["islamic cartoon", "islamic cartoon for kids", "muslim kids", "good manners",
+                     "islamic stories for kids", "kids cartoon", brand],
+        }
+        video_id = self.db.add_video(COMPILATION, meta, str(path), status="draft")
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Hozir joylash", callback_data=f"now:{video_id}"),
+                                    InlineKeyboardButton("❌ O'chirish", callback_data=f"del:{video_id}")]])
+        with open(path, "rb") as f:
+            await self.app.bot.send_video(
+                self.owner_id, f, caption=f"#{video_id} 📼 <b>{html.escape(meta['title'])}</b>\n\n"
+                f"{html.escape(stories)}", parse_mode=ParseMode.HTML, reply_markup=kb,
+                supports_streaming=True, width=1280, height=720, read_timeout=600, write_timeout=600)
+
     def _cleanup(self, vid) -> None:
         """Joylangan videoning fayllarini o'chiradi: saqlanadigan holat kichik bo'lsin."""
         folder = Path(vid["path"]).parent
@@ -413,6 +465,7 @@ class NoorBot:
             return
         self.db.set_video_status(video_id, "uploaded", youtube_id=yt_id,
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        self._archive(vid)
         self._cleanup(vid)
         await self.say(f"✅ Joylandi: https://youtube.com/shorts/{yt_id}")
 
@@ -431,6 +484,7 @@ class NoorBot:
                        "Auditoriya: <b>Ha, bolalar uchun</b> ni tanlang.")
         self.db.set_video_status(vid["id"], "uploaded",
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        self._archive(vid)
         self._cleanup(vid)
 
     async def job_post(self, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -464,8 +518,9 @@ class NoorBot:
         # Allaqachon tasdiqlangan yoki tasdiq kutayotganlar hisobga olinadi.
         # 1 kundan eski, javobsiz qolgan qoralamalar hisobga olinmaydi.
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=20)).isoformat(timespec="seconds")
-        fresh = [d for d in self.db.drafts() if (d["created_at"] or "") >= cutoff]
-        need -= len(self.db.queue()) + len(fresh)
+        fresh = [d for d in self.db.drafts()
+                 if (d["created_at"] or "") >= cutoff and d["topic"] != COMPILATION]
+        need -= len([q for q in self.db.queue() if q["topic"] != COMPILATION]) + len(fresh)
         if need <= 0:
             return
         await self.say(f"🌅 Bugungi {need} ta video tayyorlanmoqda. Tayyor bo'lgach ko'rib chiqing.")

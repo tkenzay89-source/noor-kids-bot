@@ -113,6 +113,10 @@ async def _schedule(bot: NoorBot, cfg) -> None:
             and (now.hour, now.minute) >= (h, m)):
         bot.db.set("draft_date", today)
         bot.spawn(bot.daily_drafts())
+    # Yakshanba 10:00 dan keyin: haftalik to'plam (kuniga bir marta).
+    if now.weekday() == 6 and now.hour >= 10 and bot.db.get("comp_date") != today:
+        bot.db.set("comp_date", today)
+        bot.spawn(bot.make_compilation())
     if now.weekday() == 6 and _due(last, now, "20:00"):
         bot.spawn(bot.send_report())
 
