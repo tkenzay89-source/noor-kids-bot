@@ -7,7 +7,7 @@ import json
 import logging
 import re
 import shutil
-from datetime import datetime, time as dtime, timezone
+from datetime import datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -459,7 +459,10 @@ class NoorBot:
         """Har kuni joylash vaqtlari soniga teng video tayyorlab, tasdiqlashga yuboradi."""
         need = self.cfg.daily_videos or len(self.post_times()) or 1
         # Allaqachon tasdiqlangan yoki tasdiq kutayotganlar hisobga olinadi.
-        need -= len(self.db.queue()) + len(self.db.drafts())
+        # 1 kundan eski, javobsiz qolgan qoralamalar hisobga olinmaydi.
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=20)).isoformat(timespec="seconds")
+        fresh = [d for d in self.db.drafts() if (d["created_at"] or "") >= cutoff]
+        need -= len(self.db.queue()) + len(fresh)
         if need <= 0:
             return
         await self.say(f"🌅 Bugungi {need} ta video tayyorlanmoqda. Tayyor bo'lgach ko'rib chiqing.")
