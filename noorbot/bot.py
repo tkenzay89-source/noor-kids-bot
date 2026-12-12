@@ -322,7 +322,7 @@ class NoorBot:
             await self.say("⏳ Oldingi video hali tayyorlanmoqda, tugagach boshlayman...")
         async with self.gen_lock:
             await self.say(f"🎬 Video tayyorlanmoqda: <b>{html.escape(topic)}</b>\n"
-                           "(ssenariy → multfilm, 1-3 daqiqa)")
+                           "(ssenariy → 30 soniyalik multfilm, 3-6 daqiqa)")
             try:
                 omni = self.cfg.video_engine == "omni"
                 script = await (self.ai.write_omni_script(topic) if omni
@@ -381,8 +381,9 @@ class NoorBot:
                                "Ko'rib chiqing: yoqsa ✅, yoqmasa 🔁 ni bosing.")
                 return path
             await self.say(f"🔁 Sifat tekshiruvidan o'tmadi ({html.escape(issues[:200])}), qayta yasayapman...")
-            retry = dict(script, video_prompt=script["video_prompt"] + "\n\nPrevious attempt had these "
-                         "problems, avoid them strictly: " + issues)
+            fix = "\n\nPrevious attempt had these problems, avoid them strictly: " + issues
+            retry = dict(script, video_prompt=script["video_prompt"] + fix,
+                         scenes=[x + fix for x in script.get("scenes", [])])
             retry_dir = workdir / f"retry{attempt + 1}"
             try:
                 new_path = await asyncio.to_thread(media.build_omni_video, self.cfg, retry, retry_dir)
