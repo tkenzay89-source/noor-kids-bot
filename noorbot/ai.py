@@ -207,9 +207,11 @@ class AI:
             "- video_prompt: a detailed ENGLISH prompt for an AI video model. Include: "
             "'Cute colorful 3D Pixar-style Islamic cartoon for young children, vertical 9:16, about 10 seconds'; "
             "'ONE continuous shot, no scene cuts, no camera jumps' (only slow gentle push-in / pull-out); the setting; "
-            "the characters <IMAGE_REF_0> (Ali, 6-year-old Muslim boy, white kufi, "
-            "light green thobe) and/or <IMAGE_REF_1> (Zahro, 5-year-old girl, soft pink hijab) — refer to "
-            "them exactly with these tags and say 'keep their look identical to the reference'.\n"
+            "the characters <IMAGE_REF_0> (Ali, 6-year-old Muslim boy, fair light skin, white kufi, "
+            "light green thobe) and/or <IMAGE_REF_1> (Zahro, 5-year-old little girl, fair light skin, soft pink "
+            "hijab, cream floral dress) — refer to them exactly with these tags and say 'keep their faces, "
+            "fair light skin tone, hair and clothes exactly identical to the reference images, do not make "
+            "their skin darker or tanned'.\n"
             "  SPEECH TIMELINE (most important, the speaker and lips must never get mixed up): write a strict "
             "timeline with seconds, e.g. '0-1s: no speech, Ali walks to the table. 1-3s: ONLY Ali speaks, "
             "facing the camera, his lips move: \"Bismillah!\" — Zahro's mouth stays closed. 3-9s: off-screen "
@@ -221,7 +223,9 @@ class AI:
             "appears, they do NOT speak — use the narrator instead.\n"
             f"  Voices: narrator = warm gentle female voice, native {lang} speaker (for English: clear standard "
             "American English), slow, clear diction, every word pronounced correctly; "
-            f"children = sweet child voices, also native {lang} with clear correct pronunciation. Use only "
+            f"Ali = high, sweet voice of a real 6-year-old little boy; Zahro = very high, tiny, sweet voice of a "
+            "real 5-year-old little girl (a small child, NEVER an adult woman's voice); children speak "
+            f"native {lang} with clear correct pronunciation. Use only "
             "short, simple, common words that are easy to pronounce. Never add English endings to Arabic words "
             "(write 'Allah loves it', not 'Allah's love'). Say explicitly that all speech is in {lang}; soft cheerful "
             "background music; 'Bright clean animation, no text or letters on screen.'\n"
@@ -238,6 +242,8 @@ class AI:
         """Tayyor videoni Gemini ko'radi: gapirayotgan qahramon va lab harakati to'g'rimi."""
         from google.genai import types
 
+        from .media import character_refs
+        refs = character_refs(self.cfg)
         prompt = (
             "You are a strict quality checker for a 10-second kids cartoon. Planned speech:\n"
             f"{script['narration']}\n\nPlanned scene:\n{script['video_prompt']}\n\n"
@@ -248,13 +254,19 @@ class AI:
             "compare with the planned lines: no missing, extra, garbled or wrong words; (6) every word is "
             "pronounced correctly and clearly, like a native speaker of the planned language (no wrong "
             "stress, swallowed sounds, robotic or foreign accent; Arabic phrases like Bismillah, "
-            "Alhamdulillah, Assalamu alaikum pronounced properly). Be strict on (5) and (6). "
+            "Alhamdulillah, Assalamu alaikum pronounced properly); (7) children's lines sound like real "
+            "small children (a little girl must NOT sound like an adult woman, a little boy not like a man); "
+            "(8) Ali and Zahro look exactly like the two reference images (same face, fair light skin tone, "
+            "clothes) — no darker or tanned skin. Be strict on (5)-(8). "
             "ok=true only if all pass. transcript: what is actually heard. "
             "issues: short English list of problems (quote mispronounced words)."
         )
         response = await self.gemini.aio.models.generate_content(
             model=self.cfg.gemini_text_model,
-            contents=[types.Part.from_bytes(data=path.read_bytes(), mime_type="video/mp4"), prompt],
+            contents=[types.Part.from_bytes(data=r.read_bytes(), mime_type="image/png")
+                      for r in refs] + [
+                types.Part.from_bytes(data=path.read_bytes(), mime_type="video/mp4"),
+                "The two images above are the reference look of Ali and Zahro.\n" + prompt],
             config=types.GenerateContentConfig(
                 response_mime_type="application/json", response_json_schema=CHECK_SCHEMA),
         )
