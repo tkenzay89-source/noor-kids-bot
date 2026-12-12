@@ -26,7 +26,7 @@ def main() -> None:
         elevenlabs_api_key="x", elevenlabs_voice_id="x", elevenlabs_model="x",
         openai_api_key="", openai_image_model="x", channel_name="Noor Kids",
         channel_language="uz", channel_topic="t", timezone=ZoneInfo("Asia/Tashkent"),
-        privacy_status="private", upload_mode="manual", made_for_kids=True, data_dir=tmp,
+        privacy_status="private", upload_mode="manual", quality_retries=0, made_for_kids=True, data_dir=tmp,
         youtube_token_file=tmp / "t.json", background_music=None,
         google_client_secret="", auto_default=False, draft_time="07:00", daily_videos=0,
     )

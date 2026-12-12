@@ -363,8 +363,10 @@ class NoorBot:
         return video_id
 
     async def _omni_quality(self, script: dict, workdir: Path, path: Path) -> Path:
-        """Kim gapirayotgani yoki talaffuz xato bo'lsa, videoni 2 martagacha qayta yasaydi."""
-        for attempt in range(1, 4):
+        """Videoni AI tekshiradi. Pulni tejash uchun o'zi qayta yasamaydi (QUALITY_RETRIES=0):
+        muammo bo'lsa egasiga yozadi, u 🔁 ni bosib qayta yasatishi mumkin."""
+        retries = self.cfg.quality_retries
+        for attempt in range(retries + 1):
             try:
                 check = await self.ai.check_omni_video(path, script)
             except Exception:
@@ -373,15 +375,15 @@ class NoorBot:
             if check.get("ok"):
                 return path
             issues = str(check.get("issues", ""))[:600]
-            log.info("Sifat tekshiruvi o'tmadi (%d): %s", attempt, issues)
-            if attempt == 3:
-                await self.say(f"⚠️ 3 urinishda ham to'liq toza chiqmadi: <i>{html.escape(issues)}</i>\n"
-                               "Ko'rib chiqing, yoqmasa 🔁 ni bosing.")
+            log.info("Sifat tekshiruvi o'tmadi (%d): %s", attempt + 1, issues)
+            if attempt == retries:
+                await self.say(f"⚠️ AI tekshiruvi kamchilik topdi: <i>{html.escape(issues)}</i>\n"
+                               "Ko'rib chiqing: yoqsa ✅, yoqmasa 🔁 ni bosing.")
                 return path
             await self.say(f"🔁 Sifat tekshiruvidan o'tmadi ({html.escape(issues[:200])}), qayta yasayapman...")
             retry = dict(script, video_prompt=script["video_prompt"] + "\n\nPrevious attempt had these "
                          "problems, avoid them strictly: " + issues)
-            retry_dir = workdir / f"retry{attempt}"
+            retry_dir = workdir / f"retry{attempt + 1}"
             try:
                 new_path = await asyncio.to_thread(media.build_omni_video, self.cfg, retry, retry_dir)
             except Exception:
