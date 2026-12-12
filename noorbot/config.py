@@ -43,6 +43,7 @@ class Config:
     channel_topic: str
     timezone: ZoneInfo
     privacy_status: str
+    quality_retries: int  # AI tekshiruvi o'tmasa necha marta o'zi qayta yasaydi (har biri pulli)
     upload_mode: str  # "api": bot o'zi YouTube'ga yuklaydi; "manual": videoni Telegram'ga yuboradi
     made_for_kids: bool
     data_dir: Path
@@ -121,6 +122,7 @@ def load_config() -> Config:
         timezone=ZoneInfo(_opt("TIMEZONE", "Asia/Tashkent")),
         privacy_status=_opt("YOUTUBE_PRIVACY", "public"),
         # data/ (shifrlangan holat) ichidagi fayllar .env dagidan ustun: ularni secret'ni o'zgartirmasdan almashtirsa bo'ladi.
+        quality_retries=int(_opt("QUALITY_RETRIES", "0")),
         upload_mode=_state_file(data_dir, "upload_mode") or _opt("UPLOAD_MODE", "manual").lower(),
         made_for_kids=_opt("MADE_FOR_KIDS", "true").lower() in ("1", "true", "yes", "ha"),
         data_dir=data_dir,

@@ -309,7 +309,11 @@ def _omni_client(cfg: Config):
 
 
 def character_refs(cfg: Config) -> list[Path]:
-    """Ali va Zahro rasmlari bir marta chiziladi va doim namuna sifatida ishlatiladi."""
+    """Ali va Zahro rasmlari: doim repodagi tasdiqlangan rasmlar (assets/characters) ishlatiladi,
+    shunda qahramonlarning ko'rinishi (teri rangi, yuzi, kiyimi) hech qachon o'zgarmaydi."""
+    fixed = Path(__file__).resolve().parent.parent / "assets" / "characters"
+    if all((fixed / f"{n}.png").exists() for n in CHARACTER_PROMPTS):
+        return [fixed / f"{n}.png" for n in CHARACTER_PROMPTS]
     folder = cfg.data_dir / "characters"
     folder.mkdir(parents=True, exist_ok=True)
     paths = []
