@@ -53,6 +53,10 @@ async def run(loop_minutes: float = 0) -> None:
     if not bot.db.get("migr_daily1"):  # egasi qarori: kuniga 1 ta video, 18:00 da
         bot.db.set("post_times", ["18:00"])
         bot.db.set("migr_daily1", True)
+    if not bot.db.get("migr_flow2"):  # egasi qarori: Flow rejimi, kuniga 2 ta video (13:00 va 19:00)
+        bot.db.set("flow", True)
+        bot.db.set("post_times", ["13:00", "19:00"])
+        bot.db.set("migr_flow2", True)
     deadline = time.monotonic() + loop_minutes * 60
     last_save = time.monotonic()
     try:

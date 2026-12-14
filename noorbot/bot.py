@@ -262,6 +262,12 @@ class NoorBot:
     async def on_flow_clip(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         vid = self.db.video(int(self.db.get("flow_active", 0) or 0))
         if not vid or vid["status"] != "flow_wait":
+            # Kuniga 2 ta bo'lsa: navbatdagi (eng eski) kutilayotgan Flow vazifasi.
+            vid = self.db.conn.execute(
+                "SELECT * FROM videos WHERE status='flow_wait' ORDER BY id LIMIT 1").fetchone()
+            if vid:
+                self.db.set("flow_active", vid["id"])
+        if not vid or vid["status"] != "flow_wait":
             await update.message.reply_text("Hozir video kutilmayapti. Flow rejimi: /flow")
             return
         media_obj = update.message.video or update.message.document
@@ -272,12 +278,14 @@ class NoorBot:
         clips = self._flow_clips(vid)
         need = len(json.loads((Path(vid["path"]).parent / "script.json").read_text())["scenes"])
         if len(clips) >= need:
-            await update.message.reply_text(f"✅ {len(clips)}/{need} qabul qilindi. Ulab, tekshiryapman...")
+            await update.message.reply_text(f"✅ #{vid['id']}: {len(clips)}/{need} qabul qilindi. "
+                                            "Ulab, tekshiryapman...")
             self.spawn(self.finish_flow(vid["id"]))
         else:
             kb = InlineKeyboardMarkup([[InlineKeyboardButton(
                 "🎬 Shu bilan yig'ish", callback_data=f"fdone:{vid['id']}")]])
-            await update.message.reply_text(f"📥 {len(clips)}/{need} qabul qilindi. Keyingisini yuboring.",
+            await update.message.reply_text(f"📥 #{vid['id']}: {len(clips)}/{need} qabul qilindi. "
+                                            "Keyingisini yuboring.",
                                             reply_markup=kb)
 
     async def finish_flow(self, video_id: int) -> None:
