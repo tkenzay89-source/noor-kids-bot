@@ -509,3 +509,30 @@ def build_compilation(cfg: Config, clips: list[tuple[Path, str]], workdir: Path)
     for p in parts + [joined, intro, outro] + list(workdir.glob("card*.png")):
         p.unlink(missing_ok=True)
     return final
+
+
+def join_flow_clips(clips: list[Path], final: Path) -> Path:
+    """Flow'dan kelgan sahnalarni bitta 720x1280 videoga ulaydi (ovozi yo'q klipga jimlik qo'shiladi)."""
+    work = final.parent
+    normed: list[Path] = []
+    for i, c in enumerate(clips):
+        out = work / f"n{i}.mp4"
+        has_audio = bool(subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0",
+             str(c)], capture_output=True, text=True).stdout.strip())
+        cmd = ["ffmpeg", "-y", "-i", str(c)]
+        if not has_audio:
+            cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+        cmd += ["-vf", "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30,format=yuv420p",
+                "-af" if has_audio else "-shortest", *(["aresample=44100,aformat=channel_layouts=stereo"]
+                                                       if has_audio else []),
+                "-map", "0:v:0", "-map", "0:a:0" if has_audio else "1:a:0",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-ar", "44100", "-ac", "2",
+                str(out)]
+        _run(cmd)
+        normed.append(out)
+    _join_clips(normed, final) if len(normed) > 1 else _run(
+        ["ffmpeg", "-y", "-i", str(normed[0]), "-c", "copy", "-movflags", "+faststart", str(final)])
+    for n in normed:
+        n.unlink(missing_ok=True)
+    return final

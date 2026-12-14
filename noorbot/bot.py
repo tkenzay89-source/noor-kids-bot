@@ -41,6 +41,7 @@ HELP = """<b>Noor Kids boshqaruv boti</b> 🌙
 /times — hozirgi vaqtlarni ko'rish
 /auto on|off — har kuni bot o'zi mavzu topib video yasab, tasdiqlashga yuboradi
 /youtube — YouTube kanalini ulash
+/flow on|off — yarim avtomatik: bot Flow uchun sahnalarni yozadi, siz videolarni botga tashlaysiz (bepul)
 
 <b>Hisobot</b>
 /stats — kanal hozirgi holati
@@ -66,11 +67,13 @@ class NoorBot:
             ("start", self.cmd_help), ("help", self.cmd_help), ("ideas", self.cmd_ideas),
             ("make", self.cmd_make), ("queue", self.cmd_queue), ("times", self.cmd_times),
             ("auto", self.cmd_auto), ("stats", self.cmd_stats), ("report", self.cmd_report),
-            ("youtube", self.cmd_youtube),
+            ("youtube", self.cmd_youtube), ("flow", self.cmd_flow),
         ]:
             self.app.add_handler(CommandHandler(name, self._owner_only(fn)))
         self.app.add_handler(MessageHandler(
             filters.TEXT & filters.Regex(r"^https?://localhost"), self._owner_only(self.on_oauth_reply)))
+        self.app.add_handler(MessageHandler(
+            filters.VIDEO | filters.Document.VIDEO, self._owner_only(self.on_flow_clip)))
         self.app.add_handler(CallbackQueryHandler(self.on_button))
         # Tanilmagan har qanday xabar: egasiga yo'l-yo'riq beramiz ("youtube" kabi slashsiz yozilsa ham).
         self.app.add_handler(MessageHandler(filters.ALL, self._owner_only(self.on_other)))
@@ -214,6 +217,112 @@ class NoorBot:
             f"Avtomatik rejim {state}.\nYoqilganda bot har kuni {self.cfg.draft_time} da o'zi mavzu "
             "topadi, video yasaydi va sizga yuboradi. Siz ✅ bosganlari belgilangan vaqtda joylanadi.")
 
+    async def cmd_flow(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if ctx.args and ctx.args[0].lower() in ("on", "off"):
+            self.db.set("flow", ctx.args[0].lower() == "on")
+        if self.db.get("flow", False):
+            await update.message.reply_text(
+                "Flow rejimi yoqilgan ✅ Har kuni bot mavzu topib, Google Flow uchun 4 ta sahna matnini "
+                "yuboradi. Siz Flow'da (Veo 3.1 Lite, 9:16) yasab, 4 ta videoni tartib bilan shu yerga "
+                "tashlaysiz. Bot ularni ulab, tasdiqlashga yuboradi. O'chirish: /flow off")
+        else:
+            await update.message.reply_text("Flow rejimi o'chirilgan: videolarni bot o'zi (pullik) yasaydi. "
+                                             "Yoqish: /flow on")
+
+    async def make_flow_task(self, topic: str) -> int | None:
+        """Flow rejimi: sahna matnlarini egasiga yuboradi, videolarni kutadi."""
+        try:
+            script = await self.ai.write_flow_script(topic)
+        except Exception as exc:
+            log.exception("Flow ssenariysida xato")
+            await self.say(f"❌ Ssenariy yozilmadi: <code>{html.escape(str(exc)[:300])}</code>")
+            return None
+        workdir = self.cfg.videos_dir / ("flow-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
+        workdir.mkdir(parents=True, exist_ok=True)
+        (workdir / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2))
+        video_id = self.db.add_video(topic, script, str(workdir / "final.mp4"), status="flow_wait")
+        self.db.set("flow_active", video_id)
+        await self._send_flow_prompts(video_id, script)
+        return video_id
+
+    async def _send_flow_prompts(self, video_id: int, script: dict) -> None:
+        n = len(script["scenes"])
+        await self.say(
+            f"🎬 #{video_id} Bugungi mavzu: <b>{html.escape(script['title'])}</b>\n\n"
+            "Google Flow'da: <b>New project</b> → model <b>Veo 3.1 – Lite</b>, <b>9:16</b>, 1 ta. "
+            f"Quyidagi {n} ta sahnani alohida-alohida yasang (har biri ~10 kredit), keyin {n} ta videoni "
+            "tartib bilan shu yerga yuboring.")
+        for i, scene in enumerate(script["scenes"], 1):
+            await self.say(f"<b>{i}-sahna</b> (bosib nusxalang):\n<code>{html.escape(scene)}</code>")
+
+    def _flow_clips(self, vid) -> list[Path]:
+        folder = Path(vid["path"]).parent
+        return sorted(folder.glob("clip*.mp4"), key=lambda p: int(p.stem[4:]))
+
+    async def on_flow_clip(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        vid = self.db.video(int(self.db.get("flow_active", 0) or 0))
+        if not vid or vid["status"] != "flow_wait":
+            # Kuniga 2 ta bo'lsa: navbatdagi (eng eski) kutilayotgan Flow vazifasi.
+            vid = self.db.conn.execute(
+                "SELECT * FROM videos WHERE status='flow_wait' ORDER BY id LIMIT 1").fetchone()
+            if vid:
+                self.db.set("flow_active", vid["id"])
+        if not vid or vid["status"] != "flow_wait":
+            await update.message.reply_text("Hozir video kutilmayapti. Flow rejimi: /flow")
+            return
+        media_obj = update.message.video or update.message.document
+        clips = self._flow_clips(vid)
+        target = Path(vid["path"]).parent / f"clip{len(clips) + 1}.mp4"
+        f = await media_obj.get_file(read_timeout=120)
+        await f.download_to_drive(target, read_timeout=300)
+        clips = self._flow_clips(vid)
+        need = len(json.loads((Path(vid["path"]).parent / "script.json").read_text())["scenes"])
+        if len(clips) >= need:
+            await update.message.reply_text(f"✅ #{vid['id']}: {len(clips)}/{need} qabul qilindi. "
+                                            "Ulab, tekshiryapman...")
+            self.spawn(self.finish_flow(vid["id"]))
+        else:
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+                "🎬 Shu bilan yig'ish", callback_data=f"fdone:{vid['id']}")]])
+            await update.message.reply_text(f"📥 #{vid['id']}: {len(clips)}/{need} qabul qilindi. "
+                                            "Keyingisini yuboring.",
+                                            reply_markup=kb)
+
+    async def finish_flow(self, video_id: int) -> None:
+        vid = self.db.video(video_id)
+        if not vid or vid["status"] != "flow_wait":
+            return
+        self.db.set_video_status(video_id, "flow_build")
+        workdir = Path(vid["path"]).parent
+        script = json.loads((workdir / "script.json").read_text())
+        try:
+            path = await asyncio.to_thread(media.join_flow_clips, self._flow_clips(vid), Path(vid["path"]))
+        except Exception as exc:
+            log.exception("Flow videolarini ulashda xato")
+            self.db.set_video_status(video_id, "flow_wait")
+            await self.say(f"❌ Ulab bo'lmadi: <code>{html.escape(str(exc)[:300])}</code>")
+            return
+        note = ""
+        try:
+            check = await self.ai.check_omni_video(path, script)
+            if not check.get("ok"):
+                note = f"\n\n⚠️ AI tekshiruvi: <i>{html.escape(str(check.get('issues', ''))[:400])}</i>"
+        except Exception:
+            log.exception("Flow videosini tekshirishda xato")
+        for c in self._flow_clips(vid):
+            c.unlink(missing_ok=True)
+        self.db.set_video_status(video_id, "draft")
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ Tasdiqlash", callback_data=f"q:{video_id}"),
+             InlineKeyboardButton("🔁 Qayta (Flow)", callback_data=f"fredo:{video_id}")],
+            [InlineKeyboardButton("❌ O'chirish", callback_data=f"del:{video_id}")],
+        ])
+        with open(path, "rb") as f:
+            await self.app.bot.send_video(
+                self.owner_id, f, caption=f"#{video_id} <b>{html.escape(script['title'])}</b>{note}",
+                parse_mode=ParseMode.HTML, reply_markup=kb, supports_streaming=True, width=720, height=1280,
+                read_timeout=300, write_timeout=300)
+
     async def cmd_stats(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         ch = await asyncio.to_thread(self.yt.channel)
         await update.message.reply_html(
@@ -224,7 +333,8 @@ class NoorBot:
     async def on_other(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         text = (update.message.text or "").strip().lstrip("/").lower() if update.message else ""
         aliases = {"youtube": self.cmd_youtube, "help": self.cmd_help, "start": self.cmd_help,
-                   "queue": self.cmd_queue, "stats": self.cmd_stats, "report": self.cmd_report}
+                   "queue": self.cmd_queue, "stats": self.cmd_stats, "report": self.cmd_report,
+                   "flow": self.cmd_flow}
         if text.split(" ")[0] in aliases:
             ctx.args = text.split()[1:]
             await aliases[text.split(" ")[0]](update, ctx)
@@ -277,6 +387,18 @@ class NoorBot:
             return
         vid = self.db.video(int(arg))
         if not vid:
+            return
+        if action == "fdone":
+            await self._drop_buttons(q)
+            self.spawn(self.finish_flow(vid["id"]))
+            return
+        if action == "fredo":
+            await self._drop_buttons(q)
+            Path(vid["path"]).unlink(missing_ok=True)
+            self.db.set_video_status(vid["id"], "flow_wait")
+            self.db.set("flow_active", vid["id"])
+            script = json.loads((Path(vid["path"]).parent / "script.json").read_text())
+            await self._send_flow_prompts(vid["id"], script)
             return
         if action == "q":
             self.db.set_video_status(vid["id"], "queued")
@@ -510,6 +632,8 @@ class NoorBot:
             await self.say("⚠️ Yangi mavzu topilmadi.")
             return None
         self.db.mark_idea_used(idea["id"])
+        if self.db.get("flow", False):
+            return await self.make_flow_task(idea["topic"])
         return await self.generate(idea["topic"])
 
     async def daily_drafts(self) -> None:
@@ -520,6 +644,9 @@ class NoorBot:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=20)).isoformat(timespec="seconds")
         fresh = [d for d in self.db.drafts()
                  if (d["created_at"] or "") >= cutoff and d["topic"] != COMPILATION]
+        fresh += [v for v in self.db.conn.execute(
+            "SELECT * FROM videos WHERE status IN ('flow_wait','flow_build') AND created_at>=?",
+            (cutoff,)).fetchall()]
         need -= len([q for q in self.db.queue() if q["topic"] != COMPILATION]) + len(fresh)
         if need <= 0:
             return
