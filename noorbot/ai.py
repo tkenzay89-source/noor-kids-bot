@@ -89,6 +89,19 @@ OMNI_SCHEMA = {
     "additionalProperties": False,
 }
 
+FLOW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "description": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "narration": {"type": "string"},
+        "scenes": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["title", "description", "tags", "narration", "scenes"],
+    "additionalProperties": False,
+}
+
 CHECK_SCHEMA = {
     "type": "object",
     "properties": {"transcript": {"type": "string"}, "ok": {"type": "boolean"},
@@ -235,6 +248,41 @@ class AI:
         )
         data = await self._json(prompt, OMNI_SCHEMA, effort="high")
         data["scenes"] = [x for x in data.get("scenes", []) if x.strip()][:3]
+        if not data["scenes"]:
+            raise AIError("Ssenariyda sahnalar yo'q.")
+        data["video_prompt"] = "\n\n".join(f"SCENE {i + 1}: {x}" for i, x in enumerate(data["scenes"]))
+        return data
+
+    async def write_flow_script(self, topic: str) -> dict:
+        """Google Flow (Veo) uchun 4 ta mustaqil 8 soniyalik sahna: egasi ularni Flow'ga qo'yadi."""
+        brand = self.cfg.brand
+        prompt = (
+            f"Topic: {topic}\n\n"
+            "Write ONE ~32-second vertical YouTube Short (Islamic cartoon for kids) in English as a complete "
+            "little story in exactly 4 scenes of 8 seconds: 1 = hook / small problem, 2 = the right Islamic "
+            "manner, 3 = warm reaction / happy result, 4 = both children look at the camera, one says the lesson "
+            "in one short sentence, the other says 'Bye-bye, friends!' and they wave.\n"
+            "Each scene is generated SEPARATELY in Google Flow (Veo), so every scene prompt must be fully "
+            "self-contained and start with: 'Cute colorful 3D Pixar-style Islamic cartoon for young children, "
+            "vertical 9:16, 8 seconds, one continuous shot, no text on screen.' Then the setting (same place in "
+            "all scenes, described the same way), then ALWAYS these exact character descriptions: 'Ali: 6-year-old "
+            "boy, fair light skin, short black hair, big brown eyes, white crocheted kufi cap, light green long "
+            "thobe. Zahro: his 5-year-old little sister, fair light skin, big brown eyes, soft pink hijab, cream "
+            "floral long dress.' (Mom only if really needed: 'Mom: young kind mother, fair light skin, beige "
+            "hijab, long cream dress' — she may speak with a warm gentle young woman's voice.) Then a strict "
+            "timeline in seconds: at most 1-2 short spoken lines per scene, 'ONLY <name> speaks' with a medium "
+            "close-up on the speaker, others keep mouths closed; voices: Ali = high sweet voice of a real 6-year-"
+            "old boy, Zahro = very high tiny sweet voice of a real 5-year-old little girl (never an adult "
+            "woman), clear American English. End with 'Soft cheerful background music.' Max 110 words per scene. "
+            "Short simple words; Arabic phrases in simple Latin letters, never with English endings. Never show "
+            "prophets, angels or sacred figures.\n"
+            "Return scenes (4 prompts), narration (all lines in order, 'Speaker: text' per line), "
+            f"title like '<Lesson> <emoji> | Islamic Cartoon for Kids | {brand} #Shorts' (max 90 chars), "
+            f"description (1-2 sentences + #{brand.replace(' ', '')} #MuslimKids #IslamicCartoon #IslamForKids "
+            "#KidsShorts), tags (8-12)."
+        )
+        data = await self._json(prompt, FLOW_SCHEMA, effort="high")
+        data["scenes"] = [x for x in data.get("scenes", []) if x.strip()][:4]
         if not data["scenes"]:
             raise AIError("Ssenariyda sahnalar yo'q.")
         data["video_prompt"] = "\n\n".join(f"SCENE {i + 1}: {x}" for i, x in enumerate(data["scenes"]))
