@@ -264,7 +264,7 @@ class AI:
             "in one short sentence, the other says 'Bye-bye, friends!' and they wave.\n"
             "Each scene is generated SEPARATELY in Google Flow (Veo), so every scene prompt must be fully "
             "self-contained and start with: 'Cute colorful 3D Pixar-style Islamic cartoon for young children, "
-            "vertical 9:16, 8 seconds, one continuous shot, no text on screen.' Then the setting (same place in "
+            "vertical portrait framing, 8 seconds, one continuous shot, no text, no numbers, no captions on screen.' Then the setting (same place in "
             "all scenes, described the same way), then ALWAYS these exact character descriptions: 'Ali: 6-year-old "
             "boy, fair light skin, short black hair, big brown eyes, white crocheted kufi cap, light green long "
             "thobe. Zahro: his 5-year-old little sister, fair light skin, big brown eyes, soft pink hijab, cream "
