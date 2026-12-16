@@ -52,6 +52,40 @@ COMPILATION = "COMPILATION"  # haftalik to'plam yozuvining "topic" qiymati
 TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
 
+
+class RepeatTopic(Exception):
+    """Mavzu avval chiqqan video bilan bir xil."""
+
+
+_STOP = {"islamic", "cartoon", "for", "kids", "nurli", "bolajon", "shorts", "the", "a", "an",
+         "and", "with", "your", "you", "to", "of", "is", "in", "on", "when", "be"}
+
+
+def _words(title: str) -> set[str]:
+    main = title.split("|")[0].lower()
+    out = set()
+    for w in re.findall(r"[a-z]+", main):
+        if w in _STOP:
+            continue
+        for suf in ("ing", "s", "e"):
+            if w.endswith(suf) and len(w) > len(suf) + 2:
+                w = w[: -len(suf)]
+        out.add(w[:5])
+    return out
+
+
+def is_repeat(title: str, past: list[str]) -> bool:
+    """Yangi nom avvalgi videolardan biriga juda o'xshasa True."""
+    new = _words(title)
+    if not new:
+        return False
+    for old_title in past:
+        old = _words(old_title)
+        if old and len(new & old) / len(new | old) >= 0.6:
+            return True
+    return False
+
+
 class NoorBot:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -229,7 +263,7 @@ class NoorBot:
             await update.message.reply_text("Flow rejimi o'chirilgan: videolarni bot o'zi (pullik) yasaydi. "
                                              "Yoqish: /flow on")
 
-    async def make_flow_task(self, topic: str) -> int | None:
+    async def make_flow_task(self, topic: str, avoid_repeat: bool = False) -> int | None:
         """Flow rejimi: sahna matnlarini egasiga yuboradi, videolarni kutadi."""
         try:
             script = await self.ai.write_flow_script(topic)
@@ -237,6 +271,9 @@ class NoorBot:
             log.exception("Flow ssenariysida xato")
             await self.say(f"❌ Ssenariy yozilmadi: <code>{html.escape(str(exc)[:300])}</code>")
             return None
+        if avoid_repeat and is_repeat(script.get("title", ""), self.db.past_titles()):
+            log.info("Takror mavzu tashlab ketildi")
+            raise RepeatTopic()
         workdir = self.cfg.videos_dir / ("flow-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
         workdir.mkdir(parents=True, exist_ok=True)
         (workdir / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2))
@@ -623,18 +660,24 @@ class NoorBot:
 
     async def make_auto_draft(self) -> int | None:
         """Bot o'zi mavzu tanlaydi, video yasaydi va egasiga tasdiqlashga yuboradi."""
-        idea = self.db.next_unused_idea()
-        if not idea:
-            ideas = await self.ai.find_ideas(6, self.db.recent_topics())
-            self.db.add_ideas(ideas)
+        for _ in range(4):
             idea = self.db.next_unused_idea()
-        if not idea:
-            await self.say("⚠️ Yangi mavzu topilmadi.")
-            return None
-        self.db.mark_idea_used(idea["id"])
-        if self.db.get("flow", False):
-            return await self.make_flow_task(idea["topic"])
-        return await self.generate(idea["topic"])
+            if not idea:
+                ideas = await self.ai.find_ideas(6, self.db.recent_topics())
+                self.db.add_ideas(ideas)
+                idea = self.db.next_unused_idea()
+            if not idea:
+                await self.say("⚠️ Yangi mavzu topilmadi.")
+                return None
+            self.db.mark_idea_used(idea["id"])
+            if not self.db.get("flow", False):
+                return await self.generate(idea["topic"])
+            try:
+                return await self.make_flow_task(idea["topic"], avoid_repeat=True)
+            except RepeatTopic:
+                continue
+        await self.say("⚠️ Yangi (takrorlanmaydigan) mavzu topilmadi.")
+        return None
 
     async def daily_drafts(self) -> None:
         """Har kuni joylash vaqtlari soniga teng video tayyorlab, tasdiqlashga yuboradi."""

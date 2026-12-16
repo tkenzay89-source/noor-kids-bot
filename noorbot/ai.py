@@ -198,7 +198,8 @@ class AI:
             "odob yoki bitta qisqa duo, bolalarga qiziq kundalik vaziyat orqali. "
             "Bolalar va ota-onalar qidiradigan, mavsumga mos (hozirgi sana, yaqin bayramlar) "
             "mavzularni tanla.\n"
-            f"Avval ishlatilgan mavzular (takrorlama):\n{recent_txt}\n"
+            f"Avval ishlatilgan mavzular (takrorlama, boshqa so'zlar bilan ham bir xil odob/duoni "
+            f"qayta taklif qilma):\n{recent_txt}\n"
             f"{extra}\n"
             "topic: mavzu nomi; hook: videoning birinchi 2 soniyasida aytiladigan qiziqtiruvchi gap."
         )

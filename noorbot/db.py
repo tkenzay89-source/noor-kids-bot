@@ -92,12 +92,27 @@ class DB:
         self.conn.execute("UPDATE ideas SET used=1 WHERE id=?", (idea_id,))
         self.conn.commit()
 
-    def recent_topics(self, limit: int = 60) -> list[str]:
-        rows = self.conn.execute(
-            "SELECT topic FROM videos UNION SELECT topic FROM ideas ORDER BY 1 DESC LIMIT ?",
-            (limit,),
+    def recent_topics(self, limit: int = 80) -> list[str]:
+        """Eng yangi mavzular (videolar nomi bilan) birinchi: takrorlamaslik uchun."""
+        vids = self.conn.execute(
+            "SELECT topic, title FROM videos WHERE topic!='COMPILATION' ORDER BY id DESC"
         ).fetchall()
-        return [r["topic"] for r in rows]
+        ideas = self.conn.execute("SELECT topic FROM ideas ORDER BY id DESC").fetchall()
+        out: list[str] = []
+        for r in vids:
+            title = (r["title"] or "").split("|")[0].strip()
+            out.append(f"{r['topic']} ({title})" if title else r["topic"])
+        out += [r["topic"] for r in ideas]
+        seen: set[str] = set()
+        return [t for t in out if not (t in seen or seen.add(t))][:limit]
+
+    def past_titles(self) -> list[str]:
+        """Bekor qilinmagan videolar nomlari (takrorni aniqlash uchun)."""
+        rows = self.conn.execute(
+            "SELECT title FROM videos WHERE status!='deleted' AND topic!='COMPILATION' "
+            "AND title IS NOT NULL"
+        ).fetchall()
+        return [r["title"] for r in rows]
 
     # --- videos ---
     def add_video(self, topic: str, meta: dict, path: str, status: str = "draft") -> int:
