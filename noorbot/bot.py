@@ -670,6 +670,12 @@ class NoorBot:
                 await self.say("⚠️ Yangi mavzu topilmadi.")
                 return None
             self.db.mark_idea_used(idea["id"])
+            try:
+                if await self.ai.same_lesson(idea["topic"], self.db.past_lessons()):
+                    log.info("Takror mavzu tashlab ketildi")
+                    continue
+            except Exception:
+                log.exception("Takror tekshiruvi ishlamadi")
             if not self.db.get("flow", False):
                 return await self.generate(idea["topic"])
             try:

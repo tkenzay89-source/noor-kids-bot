@@ -32,6 +32,12 @@ CHARACTERS = (
     "long dress. Same look in every image."
 )
 
+REPEAT_SCHEMA = {
+    "type": "object",
+    "properties": {"repeat": {"type": "boolean"}, "match": {"type": "string"}},
+    "required": ["repeat", "match"],
+}
+
 IDEAS_SCHEMA = {
     "type": "object",
     "properties": {
@@ -189,6 +195,21 @@ class AI:
         if text is None:
             raise AIError("Claude bo'sh javob qaytardi.")
         return json.loads(text)
+
+    async def same_lesson(self, topic: str, past: list[str]) -> bool:
+        """Yangi mavzu avvalgi videolardan biri bilan bir xil odob/duo haqidami?"""
+        if not past:
+            return False
+        past_txt = "\n".join(f"- {t}" for t in past)
+        prompt = (
+            "Bolalar kanalida quyidagi videolar allaqachon bor:\n"
+            f"{past_txt}\n\nYangi mavzu: {topic}\n"
+            "Agar yangi mavzu shulardan biri bilan asosan BIR XIL odob yoki duoni o'rgatsa "
+            "(boshqa so'zlar, boshqa vaziyat yoki boshqa sarlavha bo'lsa ham), repeat=true, "
+            "match=o'sha video. Aks holda repeat=false, match=''."
+        )
+        data = await self._json(prompt, REPEAT_SCHEMA, effort="low")
+        return bool(data.get("repeat"))
 
     async def find_ideas(self, count: int, recent: list[str], extra: str = "") -> list[dict]:
         recent_txt = "\n".join(f"- {t}" for t in recent) or "(hali yo'q)"

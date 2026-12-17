@@ -106,6 +106,14 @@ class DB:
         seen: set[str] = set()
         return [t for t in out if not (t in seen or seen.add(t))][:limit]
 
+    def past_lessons(self) -> list[str]:
+        """Bekor qilinmagan videolar: 'mavzu (nom)' ko'rinishida."""
+        rows = self.conn.execute(
+            "SELECT topic, title FROM videos WHERE status!='deleted' AND topic!='COMPILATION' "
+            "ORDER BY id DESC"
+        ).fetchall()
+        return [f"{r['topic']} ({(r['title'] or '').split('|')[0].strip()})" for r in rows]
+
     def past_titles(self) -> list[str]:
         """Bekor qilinmagan videolar nomlari (takrorni aniqlash uchun)."""
         rows = self.conn.execute(
