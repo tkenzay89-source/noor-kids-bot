@@ -194,7 +194,7 @@ class NoorBot:
         if ctx.args and ctx.args[0].isdigit():
             count = max(1, min(10, int(ctx.args[0])))
         await update.message.reply_text("🔎 Mavzular izlanmoqda...")
-        ideas = await self.ai.find_ideas(count, self.db.recent_topics())
+        ideas = await self.ai.find_ideas(count, await self.all_lessons() + self.db.recent_topics())
         ids = self.db.add_ideas(ideas)
         for idea_id, idea in zip(ids, ideas):
             kb = InlineKeyboardMarkup([[InlineKeyboardButton(
@@ -271,7 +271,8 @@ class NoorBot:
             log.exception("Flow ssenariysida xato")
             await self.say(f"❌ Ssenariy yozilmadi: <code>{html.escape(str(exc)[:300])}</code>")
             return None
-        if avoid_repeat and is_repeat(script.get("title", ""), self.db.past_titles()):
+        if avoid_repeat and is_repeat(script.get("title", ""),
+                                  self.db.past_titles() + await self.channel_titles()):
             log.info("Takror mavzu tashlab ketildi")
             raise RepeatTopic()
         workdir = self.cfg.videos_dir / ("flow-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
@@ -658,12 +659,36 @@ class NoorBot:
         else:
             await self.say("⏰ Joylash vaqti keldi, lekin tasdiqlangan video yo'q.")
 
+    async def channel_titles(self) -> list[str]:
+        """YouTube kanaldagi video nomlari; kuniga bir marta yangilanadi, xatoda eski ro'yxat."""
+        today = datetime.now().date().isoformat()
+        cache = self.db.get("yt_titles", {}) or {}
+        if cache.get("date") != today:
+            try:
+                titles = await asyncio.to_thread(self.yt.upload_titles)
+                cache = {"date": today, "titles": titles}
+                self.db.set("yt_titles", cache)
+            except Exception:
+                log.exception("Kanal videolari ro'yxati olinmadi")
+        return [t.split("|")[0].strip() for t in cache.get("titles", [])
+                if "прямом эфире" not in t]
+
+    async def all_lessons(self) -> list[str]:
+        """Bot yasagan videolar + kanaldagi barcha videolar (takrorlamaslik uchun)."""
+        seen: set[str] = set()
+        out = []
+        for t in self.db.past_lessons() + [f"YouTube: {t}" for t in await self.channel_titles()]:
+            if t not in seen:
+                seen.add(t)
+                out.append(t)
+        return out
+
     async def make_auto_draft(self) -> int | None:
         """Bot o'zi mavzu tanlaydi, video yasaydi va egasiga tasdiqlashga yuboradi."""
         for _ in range(4):
             idea = self.db.next_unused_idea()
             if not idea:
-                ideas = await self.ai.find_ideas(6, self.db.recent_topics())
+                ideas = await self.ai.find_ideas(6, await self.all_lessons() + self.db.recent_topics())
                 self.db.add_ideas(ideas)
                 idea = self.db.next_unused_idea()
             if not idea:
@@ -671,7 +696,7 @@ class NoorBot:
                 return None
             self.db.mark_idea_used(idea["id"])
             try:
-                if await self.ai.same_lesson(idea["topic"], self.db.past_lessons()):
+                if await self.ai.same_lesson(idea["topic"], await self.all_lessons()):
                     log.info("Takror mavzu tashlab ketildi")
                     continue
             except Exception:

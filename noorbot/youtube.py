@@ -104,6 +104,22 @@ class YouTube:
         log.info("Yuklandi: %s", video_id)
         return video_id
 
+    def upload_titles(self) -> list[str]:
+        """Kanaldagi barcha videolar nomlari (takror mavzuni aniqlash uchun)."""
+        yt = self._yt()
+        ch = yt.channels().list(part="contentDetails", mine=True).execute()["items"][0]
+        playlist = ch["contentDetails"]["relatedPlaylists"]["uploads"]
+        titles: list[str] = []
+        token = None
+        for _ in range(20):
+            resp = yt.playlistItems().list(part="snippet", playlistId=playlist, maxResults=50,
+                                           pageToken=token).execute()
+            titles += [item["snippet"]["title"] for item in resp.get("items", [])]
+            token = resp.get("nextPageToken")
+            if not token:
+                break
+        return titles
+
     # ---------- statistika ----------
     def channel(self) -> dict:
         resp = self._yt().channels().list(part="snippet,statistics", mine=True).execute()
