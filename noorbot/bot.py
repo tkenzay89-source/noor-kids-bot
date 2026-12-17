@@ -673,6 +673,23 @@ class NoorBot:
         return [t.split("|")[0].strip() for t in cache.get("titles", [])
                 if "прямом эфире" not in t]
 
+    async def sync_uploaded(self) -> None:
+        """Bot tashqarisida YouTube'ga yuklangan vazifalarni 'uploaded' deb belgilaydi."""
+        try:
+            titles = set(await asyncio.to_thread(self.yt.upload_titles))
+        except Exception:
+            log.exception("Kanal ro'yxati olinmadi")
+            return
+        self.db.set("yt_titles", {"date": datetime.now().date().isoformat(),
+                                  "titles": sorted(titles)})
+        rows = self.db.conn.execute(
+            "SELECT id, title FROM videos WHERE status IN ('flow_wait','flow_build','draft')"
+        ).fetchall()
+        for row in rows:
+            if row["title"] and row["title"] in titles:
+                self.db.set_video_status(row["id"], "uploaded")
+                log.info("Video %s kanalda bor: uploaded", row["id"])
+
     async def all_lessons(self) -> list[str]:
         """Bot yasagan videolar + kanaldagi barcha videolar (takrorlamaslik uchun)."""
         seen: set[str] = set()
@@ -712,6 +729,7 @@ class NoorBot:
 
     async def daily_drafts(self) -> None:
         """Har kuni joylash vaqtlari soniga teng video tayyorlab, tasdiqlashga yuboradi."""
+        await self.sync_uploaded()
         need = self.cfg.daily_videos or len(self.post_times()) or 1
         # Allaqachon tasdiqlangan yoki tasdiq kutayotganlar hisobga olinadi.
         # 1 kundan eski, javobsiz qolgan qoralamalar hisobga olinmaydi.
