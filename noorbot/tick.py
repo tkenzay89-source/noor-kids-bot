@@ -58,13 +58,14 @@ async def run(loop_minutes: float = 0) -> None:
         bot.db.set("post_times", ["13:00", "19:00"])
         bot.db.set("migr_flow2", True)
     if not bot.db.get("migr_ext3"):
-        # 15-16 dekabr videolari bot tashqarisida yuklandi; 17-dekabrdagi #10 va #11 takror mavzu edi.
-        done = {6: "UDoWEjkElB4", 7: "INsLsnpDVvE", 8: "H8UWiSIba7w", 9: "24sHnLftncM"}
+        # 15-16 dekabr videolari bot tashqarisida yuklandi; 17-dekabrdagi #10 takror mavzu edi.
+        done = {6: "UDoWEjkElB4", 7: "INsLsnpDVvE", 8: "H8UWiSIba7w", 9: "24sHnLftncM",
+                11: "iGqM2Wy00j8"}
         for vid_id, yt_id in done.items():
             row = bot.db.video(vid_id)
             if row and row["status"] == "flow_wait":
                 bot.db.set_video_status(vid_id, "uploaded", youtube_id=yt_id)
-        for vid_id in (10, 11):
+        for vid_id in (10,):
             row = bot.db.video(vid_id)
             if row and row["status"] == "flow_wait":
                 bot.db.set_video_status(vid_id, "deleted")
