@@ -478,6 +478,10 @@ class NoorBot:
         src = Path(vid["path"])
         if src.exists():
             shutil.copy2(src, folder / f"{vid['id']}.mp4")
+            try:
+                media.shrink_archive(folder)
+            except Exception:
+                log.exception("Arxivni kichraytirib bo'lmadi")
         old = datetime.now().timestamp() - 9 * 86400
         for f in folder.glob("*.mp4"):
             if f.stat().st_mtime < old:

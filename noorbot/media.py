@@ -5,6 +5,7 @@ import base64
 import json
 import logging
 import random
+import os
 import subprocess
 import textwrap
 from pathlib import Path
@@ -536,3 +537,17 @@ def join_flow_clips(clips: list[Path], final: Path) -> Path:
     for n in normed:
         n.unlink(missing_ok=True)
     return final
+
+
+def shrink_archive(folder: Path, limit: int = 4_000_000) -> None:
+    """Haftalik to'plam uchun saqlanadigan nusxalarni kichraytiradi (holat fayli 100 MB dan oshmasin)."""
+    for f in folder.glob("*.mp4"):
+        if f.stat().st_size <= limit:
+            continue
+        tmp = f.with_suffix(".small.mp4")
+        _run(["ffmpeg", "-y", "-v", "error", "-i", str(f), "-c:v", "libx264", "-preset", "veryfast",
+              "-crf", "30", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(tmp)])
+        stat = f.stat()
+        tmp.replace(f)
+        os.utime(f, (stat.st_atime, stat.st_mtime))  # 9 kunlik muddat buzilmasin
+
