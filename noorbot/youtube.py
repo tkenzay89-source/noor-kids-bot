@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from google.auth.transport.requests import Request
@@ -119,6 +119,23 @@ class YouTube:
             if not token:
                 break
         return titles
+
+    def recent_publish_times(self, count: int = 10) -> list[datetime]:
+        """Kanaldagi oxirgi videolarning chiqish vaqtlari (rejalashtirilganlari ham), UTC."""
+        yt = self._yt()
+        ch = yt.channels().list(part="contentDetails", mine=True).execute()["items"][0]
+        playlist = ch["contentDetails"]["relatedPlaylists"]["uploads"]
+        items = yt.playlistItems().list(part="contentDetails", playlistId=playlist,
+                                        maxResults=count).execute().get("items", [])
+        ids = ",".join(i["contentDetails"]["videoId"] for i in items)
+        if not ids:
+            return []
+        out = []
+        for v in yt.videos().list(part="snippet,status", id=ids).execute().get("items", []):
+            stamp = v["status"].get("publishAt") or v["snippet"].get("publishedAt")
+            if stamp:
+                out.append(datetime.fromisoformat(stamp.replace("Z", "+00:00")))
+        return out
 
     # ---------- statistika ----------
     def channel(self) -> dict:
