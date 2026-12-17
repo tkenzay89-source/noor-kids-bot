@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from telegram import Update
 
 from .bot import NoorBot
+from . import media
 from .config import load_config
 
 log = logging.getLogger(__name__)
@@ -71,6 +72,10 @@ async def run(loop_minutes: float = 0) -> None:
                 bot.db.set_video_status(vid_id, "deleted")
                 bot.db.set("draft_date", "")  # bugungi vazifalar yangi mavzu bilan qayta yasaladi
         bot.db.set("migr_ext3", True)
+    try:  # bot tashqarisida qo'shilgan katta arxiv fayllari ham kichraytiriladi
+        media.shrink_archive(cfg.data_dir / "archive")
+    except Exception:
+        log.exception("Arxivni kichraytirib bo'lmadi")
     deadline = time.monotonic() + loop_minutes * 60
     last_save = time.monotonic()
     try:
