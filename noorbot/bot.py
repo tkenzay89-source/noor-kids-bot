@@ -652,6 +652,14 @@ class NoorBot:
         if queue:
             await self.upload(queue[0]["id"])
             return
+        try:  # video bot tashqarisida (rejalashtirib) yuklangan bo'lsa, ogohlantirmaymiz
+            now = datetime.now(timezone.utc)
+            times = await asyncio.to_thread(self.yt.recent_publish_times)
+            if any(abs((t - now).total_seconds()) <= 90 * 60 for t in times):
+                log.info("Shu vaqt uchun video kanalda bor")
+                return
+        except Exception:
+            log.exception("Kanal tekshirilmadi")
         drafts = self.db.drafts()
         if drafts:
             await self.say(f"⏰ Joylash vaqti keldi, lekin tasdiqlangan video yo'q. "
