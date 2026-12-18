@@ -1,0 +1,96 @@
+"""Bolalar uchun rangli, katta subtitrlar: har bir so'z o'z rangida, aytilayotgan so'z kattalashadi."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+# ASS ranglari BGR tartibida: sariq, pushti, havorang, yashil, to'q sariq
+PALETTE = ["&H00E6FF&", "&HC896FF&", "&HFFE632&", "&H78FF8C&", "&H3CA0FF&"]
+FONT = "Fredoka Kids"
+FONTS_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+SIZE = 88
+MAX_W = 640  # ekran kengligi 720, chetlariga sig'sin
+
+
+def _chunks(words: list[dict], max_words: int = 3, gap: float = 0.55, max_chars: int = 18) -> list[list[dict]]:
+    out: list[list[dict]] = []
+    cur: list[dict] = []
+    for w in words:
+        text = w["word"].strip()
+        if not text:
+            continue
+        w = {**w, "word": text}
+        too_long = sum(len(x["word"]) + 1 for x in cur) + len(text) > max_chars
+        pause = cur and w["start"] - cur[-1]["end"] > gap
+        ends = cur and cur[-1]["word"][-1] in ".?!"
+        if cur and (len(cur) >= max_words or too_long or pause or ends):
+            out.append(cur)
+            cur = []
+        cur.append(w)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _t(sec: float) -> str:
+    sec = max(sec, 0.0)
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{int(h)}:{int(m):02d}:{s:05.2f}"
+
+
+def build_ass(words: list[dict], height: int = 1280, width: int = 720) -> str:
+    head = (
+        "[Script Info]\nScriptType: v4.00+\n"
+        f"PlayResX: {width}\nPlayResY: {height}\nWrapStyle: 2\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,"
+        "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,"
+        "MarginV,Encoding\n"
+        f"Style: Kids,{FONT},{SIZE},&H00FFFFFF,&H00FFFFFF,&H00642A1E,&H96000000,-1,0,0,0,100,100,1,0,1,8,4,2,40,40,"
+        f"{int(height * 0.22)},1\n\n"
+        "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n"
+    )
+    events: list[list] = []
+    color_i = 0
+    for chunk in _chunks(words):
+        base = []
+        for w in chunk:
+            base.append(PALETTE[color_i % len(PALETTE)])
+            color_i += 1
+        for i, w in enumerate(chunk):
+            start = w["start"]
+            end = chunk[i + 1]["start"] if i + 1 < len(chunk) else w["end"] + 0.35
+            chars = sum(len(x["word"]) for x in chunk) + len(chunk) - 1
+            size = min(SIZE, int(MAX_W / (chars * 0.60 * 1.12)))
+            parts = []
+            for j, x in enumerate(chunk):
+                tag = f"{{\\c{base[j]}\\fs{size}\\fscx{112 if j == i else 100}\\fscy{112 if j == i else 100}}}"
+                parts.append(tag + x["word"].upper())
+            if i == 0:  # birinchi so'zdan oldin ham ko'rinsin
+                start = max(start - 0.12, 0)
+            events.append([start, end, " ".join(parts)])
+    for a, b in zip(events, events[1:]):  # ikki satr bir vaqtda ko'rinib qolmasin
+        a[1] = min(a[1], b[0])
+    lines = [f"Dialogue: 0,{_t(a)},{_t(b)},Kids,,0,0,0,,{text}" for a, b, text in events if b > a]
+    return head + "\n".join(lines) + "\n"
+
+
+def burn(video: Path, words: list[dict], out: Path) -> None:
+    """Subtitrni videoga yopishtiradi (vaqtinchalik papkada ishlaydi, boshqa fayl qoldirmaydi)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "subs.ass").write_text(build_ass(words), encoding="utf-8")
+        fonts = work / "fonts"
+        fonts.mkdir()
+        for ttf in FONTS_DIR.glob("*.ttf"):
+            shutil.copy2(ttf, fonts / ttf.name)
+        proc = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(video.resolve()), "-vf", "ass=subs.ass:fontsdir=fonts",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+             "-c:a", "copy", "-movflags", "+faststart", str(out.resolve())],
+            capture_output=True, text=True, cwd=work)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr[-800:])

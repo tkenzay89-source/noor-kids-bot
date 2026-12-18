@@ -21,7 +21,7 @@ from telegram.ext import (
     filters,
 )
 
-from . import media
+from . import media, subs
 from .ai import AI, AIError
 from .config import Config, load_config
 from .db import DB
@@ -101,7 +101,7 @@ class NoorBot:
             ("start", self.cmd_help), ("help", self.cmd_help), ("ideas", self.cmd_ideas),
             ("make", self.cmd_make), ("queue", self.cmd_queue), ("times", self.cmd_times),
             ("auto", self.cmd_auto), ("stats", self.cmd_stats), ("report", self.cmd_report),
-            ("youtube", self.cmd_youtube), ("flow", self.cmd_flow),
+            ("youtube", self.cmd_youtube), ("flow", self.cmd_flow), ("subs", self.cmd_subs),
         ]:
             self.app.add_handler(CommandHandler(name, self._owner_only(fn)))
         self.app.add_handler(MessageHandler(
@@ -263,6 +263,15 @@ class NoorBot:
             await update.message.reply_text("Flow rejimi o'chirilgan: videolarni bot o'zi (pullik) yasaydi. "
                                              "Yoqish: /flow on")
 
+    async def cmd_subs(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if ctx.args and ctx.args[0].lower() in ("on", "off"):
+            self.db.set("subs", ctx.args[0].lower() == "on")
+        if self.db.get("subs", True):
+            await update.message.reply_text("Rangli subtitr yoqilgan ✅ Bot Flow videolariga bolalar uchun "
+                                            "rangli yozuv qo'shadi. O'chirish: /subs off")
+        else:
+            await update.message.reply_text("Subtitr o'chirilgan. Yoqish: /subs on")
+
     async def make_flow_task(self, topic: str, avoid_repeat: bool = False) -> int | None:
         """Flow rejimi: sahna matnlarini egasiga yuboradi, videolarni kutadi."""
         try:
@@ -341,10 +350,23 @@ class NoorBot:
             await self.say(f"❌ Ulab bo'lmadi: <code>{html.escape(str(exc)[:300])}</code>")
             return
         note = ""
+        if self.db.get("subs", True):
+            try:
+                planned = re.findall(r"ONLY \w+ speaks[^:]*:\s*[\"'](.+?)[\"']", " ".join(script["scenes"]))
+                words = await self.ai.transcribe_words(path, planned)
+                if len(words) >= 5:
+                    tmp_out = path.with_name("subtitled.mp4")
+                    await asyncio.to_thread(subs.burn, path, words, tmp_out)
+                    tmp_out.replace(path)
+                else:
+                    note += "\n\nℹ️ Subtitr qo'shilmadi (so'zlar aniqlanmadi)."
+            except Exception:
+                log.exception("Subtitr qo'shishda xato")
+                note += "\n\nℹ️ Subtitr qo'shilmadi (xato)."
         try:
             check = await self.ai.check_omni_video(path, script)
             if not check.get("ok"):
-                note = f"\n\n⚠️ AI tekshiruvi: <i>{html.escape(str(check.get('issues', ''))[:400])}</i>"
+                note += f"\n\n⚠️ AI tekshiruvi: <i>{html.escape(str(check.get('issues', ''))[:400])}</i>"
         except Exception:
             log.exception("Flow videosini tekshirishda xato")
         for c in self._flow_clips(vid):
@@ -372,7 +394,7 @@ class NoorBot:
         text = (update.message.text or "").strip().lstrip("/").lower() if update.message else ""
         aliases = {"youtube": self.cmd_youtube, "help": self.cmd_help, "start": self.cmd_help,
                    "queue": self.cmd_queue, "stats": self.cmd_stats, "report": self.cmd_report,
-                   "flow": self.cmd_flow}
+                   "flow": self.cmd_flow, "subs": self.cmd_subs}
         if text.split(" ")[0] in aliases:
             ctx.args = text.split()[1:]
             await aliases[text.split(" ")[0]](update, ctx)
