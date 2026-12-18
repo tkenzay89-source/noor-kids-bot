@@ -38,6 +38,14 @@ REPEAT_SCHEMA = {
     "required": ["repeat", "match"],
 }
 
+WORDS_SCHEMA = {
+    "type": "object",
+    "properties": {"words": {"type": "array", "items": {"type": "object", "properties": {
+        "word": {"type": "string"}, "start": {"type": "number"}, "end": {"type": "number"}},
+        "required": ["word", "start", "end"]}}},
+    "required": ["words"],
+}
+
 IDEAS_SCHEMA = {
     "type": "object",
     "properties": {
@@ -309,6 +317,33 @@ class AI:
             raise AIError("Ssenariyda sahnalar yo'q.")
         data["video_prompt"] = "\n\n".join(f"SCENE {i + 1}: {x}" for i, x in enumerate(data["scenes"]))
         return data
+
+    async def transcribe_words(self, path: Path, planned: list[str]) -> list[dict]:
+        """Videodagi har bir so'zning vaqtini aniqlaydi (subtitr uchun)."""
+        import subprocess
+        import tempfile
+
+        from google.genai import types
+        with tempfile.TemporaryDirectory() as tmp:
+            mp3 = Path(tmp) / "a.mp3"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000",
+                            "-c:a", "libmp3lame", "-b:a", "64k", str(mp3)], check=True)
+            audio = mp3.read_bytes()
+        hint = "\n".join(f"- {line}" for line in planned)
+        prompt = (
+            "Transcribe every spoken word of this kids cartoon audio (English, children's voices). "
+            "Return each word with its start and end time in seconds from the start of the audio, as precisely "
+            "as possible (to 0.05 s). Ignore music. The planned lines are below: use their exact spelling for "
+            "the words you hear (Arabic phrases like Bismillah, Alhamdulillah keep this spelling), but list "
+            "only what is really said, in order, and never repeat a word that is said once.\n"
+            f"Planned lines:\n{hint}")
+        response = await self.gemini.aio.models.generate_content(
+            model=self.cfg.gemini_text_model,
+            contents=[types.Part.from_bytes(data=audio, mime_type="audio/mp3"), prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json", response_json_schema=WORDS_SCHEMA))
+        words = json.loads(response.text or '{"words": []}')["words"]
+        return sorted(words, key=lambda w: w["start"])
 
     async def check_omni_video(self, path: Path, script: dict) -> dict:
         """Tayyor videoni Gemini ko'radi: gapirayotgan qahramon va lab harakati to'g'rimi."""
