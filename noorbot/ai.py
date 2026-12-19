@@ -354,6 +354,8 @@ class AI:
         prompt = (
             "You are a strict quality checker for a 10-second kids cartoon. Planned speech:\n"
             f"{script['narration']}\n\nPlanned scene:\n{script['video_prompt']}\n\n"
+            "Colorful kids subtitles burned into the lower part of the frame are INTENTIONAL: never report "
+            "them as burnt-in text or as a problem. "
             "Watch the video and check: (1) every spoken line is voiced by the right speaker; "
             "(2) the lips of the character who speaks move only during their own line, nobody else's lips "
             "move, and narrator lines are not lip-synced by a character; (3) no two voices overlap; "
