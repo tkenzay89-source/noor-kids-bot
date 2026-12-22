@@ -72,9 +72,6 @@ async def run(loop_minutes: float = 0) -> None:
                 bot.db.set_video_status(vid_id, "deleted")
                 bot.db.set("draft_date", "")  # bugungi vazifalar yangi mavzu bilan qayta yasaladi
         bot.db.set("migr_ext3", True)
-    if not bot.db.get("migr_ext4"):
-        bot.db.set("draft_date", "")  # 22-dekabr promptlari navbat to'la bo'lgani uchun kelmagan edi
-        bot.db.set("migr_ext4", True)
     try:  # bot tashqarisida qo'shilgan katta arxiv fayllari ham kichraytiriladi
         media.shrink_archive(cfg.data_dir / "archive")
     except Exception:
