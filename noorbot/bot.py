@@ -765,7 +765,8 @@ class NoorBot:
         """Har kuni joylash vaqtlari soniga teng video tayyorlab, tasdiqlashga yuboradi."""
         await self.sync_uploaded()
         need = self.cfg.daily_videos or len(self.post_times()) or 1
-        # Allaqachon tasdiqlangan yoki tasdiq kutayotganlar hisobga olinadi.
+        # Faqat tasdiq/klip kutayotgan yangi vazifalar hisobga olinadi. Navbatdagi tayyor videolar
+        # hisobga olinmaydi: Kenzay oldindan video yasab qo'ysa ham bugungi promptlar kelaveradi.
         # 1 kundan eski, javobsiz qolgan qoralamalar hisobga olinmaydi.
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=20)).isoformat(timespec="seconds")
         fresh = [d for d in self.db.drafts()
@@ -773,7 +774,7 @@ class NoorBot:
         fresh += [v for v in self.db.conn.execute(
             "SELECT * FROM videos WHERE status IN ('flow_wait','flow_build') AND created_at>=?",
             (cutoff,)).fetchall()]
-        need -= len([q for q in self.db.queue() if q["topic"] != COMPILATION]) + len(fresh)
+        need -= len(fresh)
         if need <= 0:
             return
         await self.say(f"🌅 Bugungi {need} ta video tayyorlanmoqda. Tayyor bo'lgach ko'rib chiqing.")
