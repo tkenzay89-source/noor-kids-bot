@@ -21,12 +21,17 @@ Kanal tomoshabinlarining aksariyati O'zbekistondan, shuning uchun bot o'zbekcha 
 - Qahramonlar: **Umar** (6 yosh) va **Oysha** (5 yosh). Har video **3 ta 8 soniyalik** sahna, jami 20–24 soniya.
 - Sahnalarni Kenzay Google Flow'da tayyor ssenariylardan yasaydi va botga yuboradi:
   `/yangi Oyim nega yig'ladi` (ixtiyoriy: keyingi qatorlarda ssenariy gaplari), keyin 3 ta klip tartib bilan.
+- `/yangi` xabariga ssenariy faylidagi (`noor-kids-5-short.md`) qo'shimchalarni ham yozish mumkin:
+  `Yozuv: ...` (har sahnaga bittadan, ekran tepasida chiqadi), `Sarlavha: ...` va `Tavsif: ...` (aynan shular
+  ishlatiladi), `Ovoz: 3` (shu sahna ovozini o'zingiz yozib, ovozli xabar qilib yuborasiz).
 - Bot klip(lar)ni ulaydi, o'zbekcha rangli subtitr qo'yadi, AI bilan tekshiradi, o'zbekcha sarlavha/tavsif/teg
   yozadi va ✅ tugmasi bilan yuboradi. Video **faqat ✅ dan keyin** chiqadi.
 - Jadval: **kun ora 1 ta video, 19:00** (Toshkent). `/kunora off` har kunga o'tkazadi. Chiqish kuni 10:00 da
   tasdiqlangan video bo'lmasa, bot eslatadi.
 - Har video chiqqanidan **3 kun keyin** bot natijasini yuboradi (ko'rish, layk, o'rtacha ko'rilish) va oldingi
-  videolar bilan solishtiradi. Yaxshi ko'rilgan bo'lsa, "💡 Davomi uchun mavzular" tugmasi chiqadi.
+  videolar bilan solishtiradi: ko'rishlar, ko'rilgan qismi (%) va tasmadan kelgan ulush (%).
+  Ko'rilgan qismi 70% dan yuqori bo'lsa "shu mavzuda yana 2 ta", 50% dan past bo'lsa "birinchi 2 soniyani
+  o'zgartiring" deydi. Yaxshi ko'rilgan bo'lsa, "💡 Davomi uchun mavzular" tugmasi chiqadi.
 - Bu sozlamalar holatga bir marta yoziladi (`migr_uz1`). Bot o'zi ssenariy yozmaydi (`/auto off`).
 
 Tekshirish (kalitlarsiz): `python -m tests.test_uz`

@@ -407,11 +407,11 @@ def _duration(path: Path) -> float:
     return float(out.strip() or 0)
 
 
-def _join_clips(clips: list[Path], final: Path) -> None:
+def _join_clips(clips: list[Path], final: Path, detect_whole: bool = True) -> None:
     """Davom ettirilgan klip butun videoni qaytarsa (oldingisidan ancha uzun), oxirgisini olamiz;
     aks holda har klip faqat davomi bo'ladi va ularni ketma-ket ulaymiz."""
     durs = [_duration(c) for c in clips]
-    whole = len(clips) > 1 and durs[-1] > durs[0] + 3
+    whole = detect_whole and len(clips) > 1 and durs[-1] > durs[0] + 3
     enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(final)]
     if len(clips) == 1 or whole:
@@ -516,27 +516,43 @@ def build_compilation(cfg: Config, clips: list[tuple[Path, str]], workdir: Path)
     return final
 
 
-def join_flow_clips(clips: list[Path], final: Path) -> Path:
-    """Flow'dan kelgan sahnalarni bitta 720x1280 videoga ulaydi (ovozi yo'q klipga jimlik qo'shiladi)."""
+def _has_audio(path: Path) -> bool:
+    return bool(subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0",
+         str(path)], capture_output=True, text=True).stdout.strip())
+
+
+def join_flow_clips(clips: list[Path], final: Path, voices: dict[int, Path] | None = None) -> Path:
+    """Flow'dan kelgan sahnalarni bitta 720x1280 videoga ulaydi (ovozi yo'q klipga jimlik qo'shiladi).
+    voices: {sahna_indeksi (0 dan): audio fayl} — odam yozgan ovoz shu sahnaga qo'yiladi, klipning o'z
+    tovushi (xona shovqini) past ovozda qoladi."""
     work = final.parent
+    voices = voices or {}
+    vf = "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30,format=yuv420p"
+    enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-ar", "44100", "-ac", "2"]
+    norm = "aresample=44100,aformat=channel_layouts=stereo"
     normed: list[Path] = []
     for i, c in enumerate(clips):
         out = work / f"n{i}.mp4"
-        has_audio = bool(subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0",
-             str(c)], capture_output=True, text=True).stdout.strip())
+        has_audio = _has_audio(c)
         cmd = ["ffmpeg", "-y", "-i", str(c)]
-        if not has_audio:
-            cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
-        cmd += ["-vf", "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30,format=yuv420p",
-                "-af" if has_audio else "-shortest", *(["aresample=44100,aformat=channel_layouts=stereo"]
-                                                       if has_audio else []),
-                "-map", "0:v:0", "-map", "0:a:0" if has_audio else "1:a:0",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-ar", "44100", "-ac", "2",
-                str(out)]
+        if i in voices:
+            cmd += ["-i", str(voices[i])]
+            base = f"[0:a]{norm},volume=0.3[bg]" if has_audio else "anullsrc=r=44100:cl=stereo[bg]"
+            graph = (f"{base};[1:a]{norm},adelay=250|250,apad[vo];"
+                     "[bg][vo]amix=inputs=2:duration=first:normalize=0[a]") if has_audio else (
+                     f"[1:a]{norm},adelay=250|250,apad[a]")
+            cmd += ["-filter_complex", graph, "-vf", vf, "-map", "0:v:0", "-map", "[a]", "-shortest", *enc,
+                    str(out)]
+        else:
+            if not has_audio:
+                cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+            cmd += ["-vf", vf, "-af" if has_audio else "-shortest", *([norm] if has_audio else []),
+                    "-map", "0:v:0", "-map", "0:a:0" if has_audio else "1:a:0", *enc, str(out)]
         _run(cmd)
         normed.append(out)
-    _join_clips(normed, final) if len(normed) > 1 else _run(
+    # Flow sahnalari har doim alohida: qisqartirilgan sahnalar uzunligi har xil bo'lsa ham hammasi ulanadi.
+    _join_clips(normed, final, detect_whole=False) if len(normed) > 1 else _run(
         ["ffmpeg", "-y", "-i", str(normed[0]), "-c", "copy", "-movflags", "+faststart", str(final)])
     for n in normed:
         n.unlink(missing_ok=True)
