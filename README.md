@@ -14,6 +14,23 @@ Bot faqat sizga (egasiga) javob beradi, boshqa odamlar undan foydalana olmaydi.
 
 ---
 
+## O'zbekcha rejim (2026-dekabrdan)
+
+Kanal tomoshabinlarining aksariyati O'zbekistondan, shuning uchun bot o'zbekcha videolarga o'tdi:
+
+- Qahramonlar: **Umar** (6 yosh) va **Oysha** (5 yosh). Har video **3 ta 8 soniyalik** sahna, jami 20–24 soniya.
+- Sahnalarni Kenzay Google Flow'da tayyor ssenariylardan yasaydi va botga yuboradi:
+  `/yangi Oyim nega yig'ladi` (ixtiyoriy: keyingi qatorlarda ssenariy gaplari), keyin 3 ta klip tartib bilan.
+- Bot klip(lar)ni ulaydi, o'zbekcha rangli subtitr qo'yadi, AI bilan tekshiradi, o'zbekcha sarlavha/tavsif/teg
+  yozadi va ✅ tugmasi bilan yuboradi. Video **faqat ✅ dan keyin** chiqadi.
+- Jadval: **kun ora 1 ta video, 19:00** (Toshkent). `/kunora off` har kunga o'tkazadi. Chiqish kuni 10:00 da
+  tasdiqlangan video bo'lmasa, bot eslatadi.
+- Har video chiqqanidan **3 kun keyin** bot natijasini yuboradi (ko'rish, layk, o'rtacha ko'rilish) va oldingi
+  videolar bilan solishtiradi. Yaxshi ko'rilgan bo'lsa, "💡 Davomi uchun mavzular" tugmasi chiqadi.
+- Bu sozlamalar holatga bir marta yoziladi (`migr_uz1`). Bot o'zi ssenariy yozmaydi (`/auto off`).
+
+Tekshirish (kalitlarsiz): `python -m tests.test_uz`
+
 ## Bot buyruqlari
 
 | Buyruq | Nima qiladi |

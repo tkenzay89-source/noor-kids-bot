@@ -31,6 +31,11 @@ log = logging.getLogger(__name__)
 
 HELP = """<b>Noor Kids boshqaruv boti</b> 🌙
 
+<b>O'zbekcha video (Umar va Oysha)</b>
+/yangi &lt;nom&gt; — yangi video boshlash. Keyin Flow'da yasagan 3 ta sahnani tartib bilan yuborasiz.
+  Ixtiyoriy: nomdan keyingi qatorlarga ssenariy gaplarini yozing (<i>Umar: ...</i>), subtitr aniqroq chiqadi.
+/kunora on|off — videolar kun ora chiqadi (on) yoki har kuni (off)
+
 <b>Mavzu va video</b>
 /ideas [soni] — kanalga mos yangi mavzular (standart 5 ta)
 /make &lt;mavzu&gt; — shu mavzuda Shorts video yasash
@@ -102,6 +107,7 @@ class NoorBot:
             ("make", self.cmd_make), ("queue", self.cmd_queue), ("times", self.cmd_times),
             ("auto", self.cmd_auto), ("stats", self.cmd_stats), ("report", self.cmd_report),
             ("youtube", self.cmd_youtube), ("flow", self.cmd_flow), ("subs", self.cmd_subs),
+            ("yangi", self.cmd_yangi), ("new", self.cmd_yangi), ("kunora", self.cmd_kunora),
         ]:
             self.app.add_handler(CommandHandler(name, self._owner_only(fn)))
         self.app.add_handler(MessageHandler(
@@ -113,6 +119,63 @@ class NoorBot:
         self.app.add_handler(MessageHandler(filters.ALL, self._owner_only(self.on_other)))
         self.app.add_error_handler(self.on_error)
         self.app.post_init = self._post_init
+        self.apply_lang()
+
+    # ---------------- o'zbekcha kanal rejimi ----------------
+    @property
+    def uzbek(self) -> bool:
+        return self.db.get("lang") == "uz"
+
+    def apply_lang(self) -> None:
+        """Bazadagi "lang" sozlamasini AI va YouTube qismlariga yetkazadi."""
+        if self.uzbek:
+            self.ai.lang = "uz"
+            self.yt.lang_override = "uz"
+
+    def migrate_uz(self) -> None:
+        """Bir martalik: kanal o'zbekchaga o'tadi (Kenzayning 2026-dekabr rejasi).
+        Kun ora 1 ta video 19:00 da, Umar va Oysha, 3 ta 8 soniyalik sahna, bot o'zi ssenariy yozmaydi
+        (Kenzay tayyor ssenariylardan Flow'da sahna yasab, /yangi bilan yuboradi)."""
+        if self.db.get("migr_uz1"):
+            return
+        self.db.set("lang", "uz")
+        self.db.set("flow", True)
+        self.db.set("auto", False)
+        self.db.set("post_times", ["19:00"])
+        self.db.set("post_every", 2)
+        self.db.set("uz_since", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        # Hali yasalmagan inglizcha Flow vazifalari bekor qilinadi (tayyor videolar va navbatga tegilmaydi).
+        self.db.conn.execute("UPDATE videos SET status='deleted' WHERE status='flow_wait'")
+        self.db.conn.commit()
+        self.db.set("flow_active", 0)
+        self.db.set("migr_uz1", True)
+        self.apply_lang()
+        log.info("O'zbekcha rejimga o'tildi")
+
+    def post_every(self) -> int:
+        return max(1, int(self.db.get("post_every", 1) or 1))
+
+    def is_post_day(self, day) -> bool:
+        """Kun ora rejimida: oxirgi chiqqan kundan beri kamida post_every kun o'tganmi."""
+        last = self.db.get("last_post_day")
+        if self.post_every() <= 1 or not last:
+            return True
+        return (day - datetime.fromisoformat(last).date()).days >= self.post_every()
+
+    def next_post_text(self) -> str:
+        times = self.post_times()
+        if not times:
+            return "o'chirilgan"
+        now = datetime.now(self.cfg.timezone)
+        for add in range(0, 8):
+            day = (now + timedelta(days=add)).date()
+            if not self.is_post_day(day):
+                continue
+            for t in times:
+                h, m = map(int, t.split(":"))
+                if add or (now.hour, now.minute) < (h, m):
+                    return f"{day.strftime('%d.%m')} soat {t}"
+        return "—"
 
     # ---------------- yordamchi ----------------
     def spawn(self, coro) -> None:
@@ -217,7 +280,9 @@ class NoorBot:
         lines += [f"{i}. #{v['id']} {html.escape(v['title'])}" for i, v in enumerate(q, 1)] or ["—"]
         lines += ["", f"<b>Tasdiq kutmoqda ({len(d)}):</b>"]
         lines += [f"#{v['id']} {html.escape(v['title'])}" for v in d] or ["—"]
-        lines += ["", f"⏰ Joylash vaqtlari: {', '.join(self.post_times()) or 'yo`q'}"]
+        lines += ["", f"⏰ Joylash vaqtlari: {', '.join(self.post_times()) or 'yo`q'}"
+                      f"{' (kun ora)' if self.post_every() > 1 else ''}",
+                  f"Keyingi chiqish: {self.next_post_text()}"]
         await update.message.reply_html("\n".join(lines))
 
     async def cmd_times(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -272,6 +337,39 @@ class NoorBot:
         else:
             await update.message.reply_text("Subtitr o'chirilgan. Yoqish: /subs on")
 
+    async def cmd_kunora(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if ctx.args and ctx.args[0].lower() in ("on", "off"):
+            self.db.set("post_every", 2 if ctx.args[0].lower() == "on" else 1)
+        mode = "kun ora ✅" if self.post_every() > 1 else "har kuni"
+        await update.message.reply_text(
+            f"Videolar {mode} chiqadi ({', '.join(self.post_times()) or 'vaqt belgilanmagan'}).\n"
+            f"Keyingi chiqish: {self.next_post_text()}.\nO'zgartirish: /kunora on yoki /kunora off")
+
+    async def cmd_yangi(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """Kenzayning o'z ssenariysi: nom (+ ixtiyoriy gaplar), keyin 3 ta Flow sahnasi."""
+        text = (update.message.text or "").split(maxsplit=1)
+        body = text[1].strip() if len(text) > 1 else ""
+        if not body:
+            await update.message.reply_html(
+                "Video nomini yozing. Masalan:\n<code>/yangi Oyim nega yig'ladi</code>\n\n"
+                "Ixtiyoriy: keyingi qatorlarga ssenariydagi gaplarni yozing (subtitr aniqroq chiqadi):\n"
+                "<code>/yangi Oyim nega yig'ladi\nUmar: ...\nOysha: ...</code>")
+            return
+        lines = [x.strip() for x in body.splitlines() if x.strip()]
+        name, planned = lines[0], lines[1:]
+        workdir = self.cfg.videos_dir / ("flow-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
+        workdir.mkdir(parents=True, exist_ok=True)
+        script = {"title": name, "description": "", "tags": [], "own": True, "need": 3,
+                  "narration": "\n".join(planned), "lines": planned, "scenes": []}
+        (workdir / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2))
+        video_id = self.db.add_video(name, script, str(workdir / "final.mp4"), status="flow_wait")
+        self.db.set("flow_active", video_id)
+        await update.message.reply_html(
+            f"🎬 #{video_id} <b>{html.escape(name)}</b> boshlandi.\n"
+            "Flow'da yasagan <b>3 ta sahnani</b> (har biri 8 soniya, 9:16) tartib bilan shu yerga yuboring: "
+            "1-sahna, 2-sahna, 3-sahna. Bot ularni ulaydi, o'zbekcha subtitr qo'yadi va sizga ko'rsatadi."
+            + (f"\n\nSsenariy gaplari: {len(planned)} ta qator saqlandi." if planned else ""))
+
     async def make_flow_task(self, topic: str, avoid_repeat: bool = False) -> int | None:
         """Flow rejimi: sahna matnlarini egasiga yuboradi, videolarni kutadi."""
         try:
@@ -315,7 +413,9 @@ class NoorBot:
             if vid:
                 self.db.set("flow_active", vid["id"])
         if not vid or vid["status"] != "flow_wait":
-            await update.message.reply_text("Hozir video kutilmayapti. Flow rejimi: /flow")
+            await update.message.reply_html(
+                "Hozir video kutilmayapti. Avval nomini yozing, masalan: "
+                "<code>/yangi Oyim nega yig'ladi</code>, keyin sahnalarni yuboring.")
             return
         media_obj = update.message.video or update.message.document
         clips = self._flow_clips(vid)
@@ -323,7 +423,8 @@ class NoorBot:
         f = await media_obj.get_file(read_timeout=120)
         await f.download_to_drive(target, read_timeout=300)
         clips = self._flow_clips(vid)
-        need = len(json.loads((Path(vid["path"]).parent / "script.json").read_text())["scenes"])
+        sc = json.loads((Path(vid["path"]).parent / "script.json").read_text())
+        need = sc.get("need") or len(sc["scenes"])
         if len(clips) >= need:
             await update.message.reply_text(f"✅ #{vid['id']}: {len(clips)}/{need} qabul qilindi. "
                                             "Ulab, tekshiryapman...")
@@ -350,9 +451,13 @@ class NoorBot:
             await self.say(f"❌ Ulab bo'lmadi: <code>{html.escape(str(exc)[:300])}</code>")
             return
         note = ""
+        dur = await asyncio.to_thread(media.duration, path)
+        if self.uzbek and not 19.5 <= dur <= 25:
+            note += f"\n\nℹ️ Uzunligi {dur:.0f} soniya (reja: 20–24 s)."
         if self.db.get("subs", True):
             try:
-                planned = re.findall(r"ONLY \w+ speaks[^:]*:\s*[\"'](.+?)[\"']", " ".join(script["scenes"]))
+                planned = script.get("lines") or re.findall(
+                    r"ONLY \w+ speaks[^:]*:\s*[\"'](.+?)[\"']", " ".join(script["scenes"]))
                 words = await self.ai.transcribe_words(path, planned)
                 if len(words) >= 5:
                     tmp_out = path.with_name("subtitled.mp4")
@@ -363,12 +468,29 @@ class NoorBot:
             except Exception:
                 log.exception("Subtitr qo'shishda xato")
                 note += "\n\nℹ️ Subtitr qo'shilmadi (xato)."
+        transcript = ""
         try:
-            check = await self.ai.check_omni_video(path, script)
+            check = await (self.ai.check_uz_video(path, script) if self.uzbek
+                           else self.ai.check_omni_video(path, script))
+            transcript = str(check.get("transcript", ""))
             if not check.get("ok"):
                 note += f"\n\n⚠️ AI tekshiruvi: <i>{html.escape(str(check.get('issues', ''))[:400])}</i>"
         except Exception:
             log.exception("Flow videosini tekshirishda xato")
+        if script.get("own"):  # Kenzayning ssenariysi: sarlavha, tavsif, teglarni AI yozadi
+            try:
+                meta = await self.ai.write_meta(script["title"], script.get("lines", []), transcript)
+                script.update(meta)
+            except Exception:
+                log.exception("Sarlavha yozilmadi")
+                script.update(title=f"{script['title']} | {self.cfg.brand} #shorts",
+                              description=f"{script['title']}. #NoorKids #bolalaruchun #multfilm #odob #shorts",
+                              tags=["bolalar multfilmi", "odob", "islomiy multfilm", "Noor Kids"])
+            (workdir / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2))
+            self.db.conn.execute("UPDATE videos SET title=?, description=?, tags=? WHERE id=?",
+                                 (script["title"], script["description"],
+                                  json.dumps(script["tags"], ensure_ascii=False), video_id))
+            self.db.conn.commit()
         for c in self._flow_clips(vid):
             c.unlink(missing_ok=True)
         self.db.set_video_status(video_id, "draft")
@@ -377,11 +499,17 @@ class NoorBot:
              InlineKeyboardButton("🔁 Qayta (Flow)", callback_data=f"fredo:{video_id}")],
             [InlineKeyboardButton("❌ O'chirish", callback_data=f"del:{video_id}")],
         ])
+        when = f"\n\n⏰ ✅ bossangiz chiqadi: {self.next_post_text()}" if self.uzbek else ""
+        await self.send_video_file(
+            path, caption=f"#{video_id} <b>{html.escape(script['title'])}</b>{note}{when}",
+            reply_markup=kb, width=720, height=1280)
+
+    async def send_video_file(self, path: Path, caption: str, reply_markup=None,
+                              width: int = 720, height: int = 1280) -> None:
         with open(path, "rb") as f:
             await self.app.bot.send_video(
-                self.owner_id, f, caption=f"#{video_id} <b>{html.escape(script['title'])}</b>{note}",
-                parse_mode=ParseMode.HTML, reply_markup=kb, supports_streaming=True, width=720, height=1280,
-                read_timeout=300, write_timeout=300)
+                self.owner_id, f, caption=caption, parse_mode=ParseMode.HTML, reply_markup=reply_markup,
+                supports_streaming=True, width=width, height=height, read_timeout=300, write_timeout=300)
 
     async def cmd_stats(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         ch = await asyncio.to_thread(self.yt.channel)
@@ -443,7 +571,12 @@ class NoorBot:
             idea = self.db.idea(int(arg))
             if idea:
                 self.db.mark_idea_used(idea["id"])
-                self.spawn(self.generate(idea["topic"]))
+                self.spawn(self.make_flow_task(idea["topic"]) if self.db.get("flow", False)
+                           else self.generate(idea["topic"]))
+            return
+        if action == "cont":
+            await self._drop_buttons(q)
+            self.spawn(self.continuation_ideas(int(arg)))
             return
         vid = self.db.video(int(arg))
         if not vid:
@@ -458,13 +591,16 @@ class NoorBot:
             self.db.set_video_status(vid["id"], "flow_wait")
             self.db.set("flow_active", vid["id"])
             script = json.loads((Path(vid["path"]).parent / "script.json").read_text())
-            await self._send_flow_prompts(vid["id"], script)
+            if script.get("own"):
+                await self.say(f"🔁 #{vid['id']}: 3 ta sahnani qaytadan tartib bilan yuboring.")
+            else:
+                await self._send_flow_prompts(vid["id"], script)
             return
         if action == "q":
             self.db.set_video_status(vid["id"], "queued")
             await self._drop_buttons(q)
             await self.say(f"✅ #{vid['id']} tasdiqlandi. Belgilangan vaqtda joylanadi. "
-                           f"Navbatda: {len(self.db.queue())} ta.")
+                           f"Navbatda: {len(self.db.queue())} ta. Keyingi chiqish: {self.next_post_text()}.")
         elif action == "now":
             await self._drop_buttons(q)
             await self.upload(vid["id"])
@@ -530,6 +666,13 @@ class NoorBot:
         brand = self.cfg.brand
         stories = "\n".join(f"{i}. {t}" for i, (_, t) in enumerate(clips, 1))
         meta = {
+            "title": f"Bolalar uchun islomiy multfilmlar 🌙 {len(clips)} ta odob hikoyasi | {brand}",
+            "description": (f"Shu haftaning Umar va Oysha haqidagi hikoyalari:\n{stories}\n\n"
+                            "Har kun ora yangi multfilm! #NoorKids #bolalaruchun #multfilm #odob "
+                            "#islomiymultfilm"),
+            "tags": ["bolalar multfilmi", "islomiy multfilm", "odob", "bolalar uchun", "o'zbekcha multfilm",
+                     "Umar va Oysha", brand],
+        } if self.uzbek else {
             "title": f"Islamic Cartoons for Kids 🌙 {len(clips)} Stories About Good Manners | {brand}",
             "description": (f"This week's Islamic stories for kids with Ali and Zahro:\n{stories}\n\n"
                             f"A new story every day! #{brand.replace(' ', '')} #MuslimKids "
@@ -651,6 +794,7 @@ class NoorBot:
             return
         self.db.set_video_status(video_id, "uploaded", youtube_id=yt_id,
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        self._mark_posted()
         self._archive(vid)
         self._cleanup(vid)
         await self.say(f"✅ Joylandi: https://youtube.com/shorts/{yt_id}")
@@ -670,10 +814,17 @@ class NoorBot:
                        "Auditoriya: <b>Ha, bolalar uchun</b> ni tanlang.")
         self.db.set_video_status(vid["id"], "uploaded",
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        self._mark_posted()
         self._archive(vid)
         self._cleanup(vid)
 
+    def _mark_posted(self) -> None:
+        self.db.set("last_post_day", datetime.now(self.cfg.timezone).date().isoformat())
+
     async def job_post(self, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.is_post_day(datetime.now(self.cfg.timezone).date()):
+            log.info("Kun ora rejimi: bugun chiqish kuni emas")
+            return
         queue = self.db.queue()
         if queue:
             await self.upload(queue[0]["id"])
@@ -760,6 +911,113 @@ class NoorBot:
                 continue
         await self.say("⚠️ Yangi (takrorlanmaydigan) mavzu topilmadi.")
         return None
+
+    async def post_day_reminder(self) -> None:
+        """Chiqish kuni ertalab: tasdiqlangan video yo'q bo'lsa eslatadi (o'zbekcha rejimda)."""
+        if not self.uzbek or self.db.queue() or not self.post_times():
+            return
+        drafts = len(self.db.drafts())
+        await self.say(f"⏰ Bugun soat {self.post_times()[0]} da video chiqishi kerak, lekin tasdiqlangan "
+                       "video yo'q. " + (f"Tasdiq kutayotganlar: {drafts} ta, ko'rib ✅ ni bosing."
+                                         if drafts else "Sahnalarni /yangi bilan yuboring."))
+
+    async def check_results(self) -> None:
+        """Chiqqanidan 3 kun o'tgan videolarning natijasini egasiga yuboradi."""
+        since = self.db.get("uz_since") or ""
+        now = datetime.now(timezone.utc)
+        ready = (now - timedelta(days=3)).isoformat(timespec="seconds")
+        oldest = (now - timedelta(days=10)).isoformat(timespec="seconds")
+        checked = set(self.db.get("checked_ids", []) or [])
+        rows = [r for r in self.db.conn.execute(
+            "SELECT * FROM videos WHERE status='uploaded' AND topic!=? AND uploaded_at<=? AND uploaded_at>=? "
+            "AND uploaded_at>=? ORDER BY id", (COMPILATION, ready, oldest, since)).fetchall()
+            if r["id"] not in checked]
+        if not rows:
+            return
+        by_title: dict[str, str] = {}
+        if any(not r["youtube_id"] for r in rows):
+            try:
+                by_title = await asyncio.to_thread(self.yt.ids_by_title)
+            except Exception:
+                log.exception("Kanal ro'yxati olinmadi")
+                return  # ertaga qayta urinamiz
+        results = self.db.get("results", []) or []
+        for row in rows:
+            yt_id = row["youtube_id"] or self._match_title(row["title"] or "", by_title)
+            checked.add(row["id"])
+            self.db.set("checked_ids", sorted(checked))
+            if not yt_id:
+                await self.say(f"📈 #{row['id']} <b>{html.escape(row['title'] or row['topic'])}</b>: 3 kun "
+                               "o'tdi, lekin kanalda shu nomli video topilmadi (nomi o'zgartirilganmi?).")
+                continue
+            if not row["youtube_id"]:
+                self.db.set_video_status(row["id"], "uploaded", youtube_id=yt_id)
+            try:
+                res = await asyncio.to_thread(self.yt.video_result, yt_id)
+            except Exception as exc:
+                log.exception("Natija olinmadi")
+                checked.discard(row["id"])
+                self.db.set("checked_ids", sorted(checked))
+                await self.say(f"❌ #{row['id']} natijasi olinmadi: <code>{html.escape(str(exc)[:200])}</code>")
+                continue
+            res.update(id=row["id"], topic=row["topic"])
+            text, kw = self.result_message(res, results)
+            await self.say(text, **kw)
+            results.append(res)
+            self.db.set("results", results[-60:])
+
+    @staticmethod
+    def _match_title(title: str, by_title: dict[str, str]) -> str:
+        if title in by_title:
+            return by_title[title]
+        main = title.split("|")[0].strip().lower()
+        for t, vid in by_title.items():
+            if main and t.split("|")[0].strip().lower() == main:
+                return vid
+        return ""
+
+    def result_message(self, res: dict, previous: list[dict]) -> tuple[str, dict]:
+        views = [r["views"] for r in previous if r.get("views") is not None]
+        median = sorted(views)[len(views) // 2] if views else None
+        if median is None:
+            verdict, good = "Bu birinchi o'lchov: keyingi videolar shu bilan solishtiriladi.", True
+        elif res["views"] >= max(median * 1.3, median + 20):
+            verdict, good = (f"🔥 Yaxshi ko'rildi: o'rtachadan ({median} 👁) ancha ko'p. "
+                             "Shu mavzuni davom ettirish tavsiya qilinadi."), True
+        elif res["views"] < median * 0.7:
+            verdict, good = f"📉 O'rtachadan ({median} 👁) kam ko'rildi.", False
+        else:
+            verdict, good = f"O'rtacha natija (o'rtacha {median} 👁).", False
+        lines = [f"📈 <b>3 kunlik natija</b>: #{res['id']} {html.escape(res['title'])}",
+                 f"https://youtube.com/shorts/{res['youtube_id']}",
+                 f"👁 Ko'rishlar: <b>{res['views']}</b>   👍 Layklar: {res['likes']}"]
+        if res.get("avg_view_sec") is not None:
+            lines.append(f"⏱ O'rtacha ko'rilgan: {res['avg_view_sec']} s ({res['avg_view_pct']}%)"
+                         f"   👥 Yangi obunachi: {res['subs_gained']}")
+        lines += ["", verdict]
+        kb = None
+        if good:
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+                "💡 Davomi uchun mavzular", callback_data=f"cont:{res['id']}")]])
+        return "\n".join(lines), {"reply_markup": kb} if kb else {}
+
+    async def continuation_ideas(self, video_id: int) -> None:
+        vid = self.db.video(video_id)
+        if not vid:
+            return
+        try:
+            ideas = await self.ai.find_ideas(
+                3, await self.all_lessons() + self.db.recent_topics(),
+                extra=(f"\"{vid['title']}\" videosi yaxshi ko'rildi. Shu mavzuning davomi yoki shunga o'xshash "
+                       "vaziyatlar bo'lgan, Umar va Oysha ishtirokidagi mavzularni taklif qil."))
+        except Exception as exc:
+            log.exception("Davom mavzulari topilmadi")
+            await self.say(f"❌ Mavzular topilmadi: <code>{html.escape(str(exc)[:200])}</code>")
+            return
+        self.db.add_ideas(ideas)
+        text = ["💡 <b>Davomi uchun mavzular</b> (ssenariysini yozib, Flow'da yasang va /yangi bilan yuboring):"]
+        text += [f"• <b>{html.escape(i['topic'])}</b> — <i>{html.escape(i['hook'])}</i>" for i in ideas]
+        await self.say("\n".join(text))
 
     async def daily_drafts(self) -> None:
         """Har kuni joylash vaqtlari soniga teng video tayyorlab, tasdiqlashga yuboradi."""

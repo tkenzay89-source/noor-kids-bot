@@ -18,7 +18,8 @@ def _chunks(words: list[dict], max_words: int = 3, gap: float = 0.55, max_chars:
     out: list[list[dict]] = []
     cur: list[dict] = []
     for w in words:
-        text = w["word"].strip()
+        # Fredoka'da "ʻ" (U+02BB) yo'q: o'zbekcha o‘/g‘ uchun "‘" ishlatamiz.
+        text = w["word"].strip().replace("\u02bb", "\u2018").replace("`", "\u2018")
         if not text:
             continue
         w = {**w, "word": text}
