@@ -34,11 +34,10 @@ CHARACTERS = (
 
 # O'zbekcha Flow videolarining qahramonlari (2026-dekabr rejasi). Ko'rinishi har sahnada aynan shu so'zlar
 # bilan yoziladi, shunda Flow (Veo) ularni bir xil chizadi. Kenzay boshqacha ko'rinish tanlasa, shu yerda o'zgartiriladi.
+# Ko'rinish Kenzayning ssenariylar faylidagi (noor-kids-5-short.md) tavsif bilan bir xil.
 UZ_KIDS = (
-    "Umar: 6-year-old Uzbek boy, fair light skin, short black hair, big brown eyes, white embroidered "
-    "tubeteika-style kufi cap, light blue long shirt and dark trousers. "
-    "Oysha: his 5-year-old little sister, fair light skin, big brown eyes, soft lilac hijab, long cream dress "
-    "with small flowers."
+    "Umar: a 6-year-old boy with big brown eyes, white knitted skullcap and sage green tunic. "
+    "Oysha: his 5-year-old little sister with a pink hijab and cream floral dress."
 )
 UZ_LANG = "Uzbek (Latin script, natural Tashkent pronunciation)"
 
@@ -437,15 +436,20 @@ class AI:
         prompt = (
             "You are a strict quality checker for a ~24-second kids cartoon made of 3 separately generated "
             "8-second scenes. Spoken language: Uzbek (Latin). Main characters: Umar (6-year-old boy) and Oysha "
-            f"(5-year-old girl).\nPlanned speech:\n{planned}\n\n"
-            "Colorful kids subtitles burned into the lower part of the frame are INTENTIONAL: never report "
+            "(5-year-old girl); family members (Oyi = mother, Dada = father, Buvi = grandmother) and pets may "
+            f"also appear.\nPlanned speech:\n{planned}\n\n"
+            + (f"Scene {script['voice_scene']} has a voice recorded by a real person and added afterwards: do "
+               "not report its lip sync or that it sounds like a real human; only check that the words are "
+               "clear and correct.\n\n" if script.get("voice_scene") else "")
+            + "Big white captions at the top of the frame and "
+            "colorful kids subtitles in the lower part of the frame are INTENTIONAL: never report "
             "them as a problem. Check: (1) each line is voiced by the right character and only the speaker's "
             "lips move; (2) no two voices overlap; (3) transcribe every word and compare with the planned lines "
             "(if given): no missing, extra or garbled words; (4) the Uzbek sounds natural, like a native "
             "speaker (not Turkish, Kazakh, Russian or a foreign accent; o', g', q, x, h pronounced correctly); "
             "(5) children sound like real small children (the girl not like an adult woman); (6) Umar and "
             "Oysha look the same in all 3 scenes (face, skin tone, clothes); (7) no on-screen text or letters "
-            "other than the subtitles; (8) nothing inappropriate for small Muslim children. "
+            "other than the captions and subtitles; (8) nothing inappropriate for small Muslim children. "
             "ok=true only if all pass. transcript: what is actually heard. "
             "issues: short Uzbek list of problems (quote wrong words)."
         )
