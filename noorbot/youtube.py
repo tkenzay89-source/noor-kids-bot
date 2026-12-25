@@ -73,7 +73,11 @@ class YouTube:
     def _analytics(self):
         return build("youtubeAnalytics", "v2", credentials=self._creds(), cache_discovery=False)
 
+    lang_override = ""  # bot "uz" qiladi (o'zbekcha kanal rejimi)
+
     def _lang(self) -> str:
+        if self.lang_override:
+            return self.lang_override
         lang = self.cfg.video_language.lower() if self.cfg.video_engine == "omni" else "uz"
         return "en" if lang.startswith("english") else "uz" if lang.startswith(("uz", "o'z")) else "en"
 
@@ -135,6 +139,48 @@ class YouTube:
             stamp = v["status"].get("publishAt") or v["snippet"].get("publishedAt")
             if stamp:
                 out.append(datetime.fromisoformat(stamp.replace("Z", "+00:00")))
+        return out
+
+    def ids_by_title(self, pages: int = 4) -> dict[str, str]:
+        """Kanaldagi oxirgi videolar: {sarlavha: video_id} (qo'lda yuklanganlarini topish uchun)."""
+        yt = self._yt()
+        ch = yt.channels().list(part="contentDetails", mine=True).execute()["items"][0]
+        playlist = ch["contentDetails"]["relatedPlaylists"]["uploads"]
+        out: dict[str, str] = {}
+        token = None
+        for _ in range(pages):
+            resp = yt.playlistItems().list(part="snippet", playlistId=playlist, maxResults=50,
+                                           pageToken=token).execute()
+            for item in resp.get("items", []):
+                sn = item["snippet"]
+                out.setdefault(sn["title"], sn["resourceId"]["videoId"])
+            token = resp.get("nextPageToken")
+            if not token:
+                break
+        return out
+
+    def video_result(self, video_id: str) -> dict:
+        """Bitta videoning natijasi: ko'rish, layk (hozirgi) va o'rtacha ko'rilish (Analytics, 1-2 kun kechikadi)."""
+        items = self._yt().videos().list(part="snippet,statistics", id=video_id).execute().get("items", [])
+        if not items:
+            raise RuntimeError(f"Video topilmadi: {video_id}")
+        v = items[0]
+        stats = v["statistics"]
+        published = datetime.fromisoformat(v["snippet"]["publishedAt"].replace("Z", "+00:00"))
+        out = {"youtube_id": video_id, "title": v["snippet"]["title"],
+               "published": published.isoformat(timespec="minutes"),
+               "views": int(stats.get("viewCount", 0)), "likes": int(stats.get("likeCount", 0)),
+               "avg_view_sec": None, "avg_view_pct": None, "subs_gained": None}
+        try:
+            r = self._analytics().reports().query(
+                ids="channel==MINE", startDate=published.date().isoformat(), endDate=date.today().isoformat(),
+                metrics="averageViewDuration,averageViewPercentage,subscribersGained",
+                filters=f"video=={video_id}").execute()
+            row = (r.get("rows") or [None])[0]
+            if row:
+                out["avg_view_sec"], out["avg_view_pct"], out["subs_gained"] = row[0], round(row[1]), row[2]
+        except Exception:
+            log.exception("Video analitikasi olinmadi")
         return out
 
     # ---------- statistika ----------

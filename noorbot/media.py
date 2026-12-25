@@ -397,6 +397,10 @@ def build_omni_video(cfg: Config, script: dict, workdir: Path) -> Path:
     return final
 
 
+def duration(path: Path) -> float:
+    return _duration(path)
+
+
 def _duration(path: Path) -> float:
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
                           str(path)], capture_output=True, text=True, check=True).stdout

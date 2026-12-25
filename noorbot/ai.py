@@ -32,6 +32,24 @@ CHARACTERS = (
     "long dress. Same look in every image."
 )
 
+# O'zbekcha Flow videolarining qahramonlari (2026-dekabr rejasi). Ko'rinishi har sahnada aynan shu so'zlar
+# bilan yoziladi, shunda Flow (Veo) ularni bir xil chizadi. Kenzay boshqacha ko'rinish tanlasa, shu yerda o'zgartiriladi.
+UZ_KIDS = (
+    "Umar: 6-year-old Uzbek boy, fair light skin, short black hair, big brown eyes, white embroidered "
+    "tubeteika-style kufi cap, light blue long shirt and dark trousers. "
+    "Oysha: his 5-year-old little sister, fair light skin, big brown eyes, soft lilac hijab, long cream dress "
+    "with small flowers."
+)
+UZ_LANG = "Uzbek (Latin script, natural Tashkent pronunciation)"
+
+META_SCHEMA = {
+    "type": "object",
+    "properties": {"title": {"type": "string"}, "description": {"type": "string"},
+                   "tags": {"type": "array", "items": {"type": "string"}}},
+    "required": ["title", "description", "tags"],
+    "additionalProperties": False,
+}
+
 REPEAT_SCHEMA = {
     "type": "object",
     "properties": {"repeat": {"type": "boolean"}, "match": {"type": "string"}},
@@ -143,6 +161,8 @@ class AIError(RuntimeError):
 class AI:
     def __init__(self, cfg: Config):
         self.cfg = cfg
+        # Bot bazadagi "lang" sozlamasiga qarab buni "uz" qiladi (o'zbekcha kanal rejimi).
+        self.lang = "uz" if cfg.video_language.lower().startswith(("uz", "o'z")) else "en"
         if cfg.llm_provider == "claude":
             self.client = anthropic.AsyncAnthropic(api_key=cfg.anthropic_api_key)
         else:
@@ -150,11 +170,21 @@ class AI:
 
             self.gemini = genai.Client(api_key=cfg.gemini_api_key)
 
+    @property
+    def uzbek(self) -> bool:
+        return self.lang == "uz"
+
+    @property
+    def video_language(self) -> str:
+        if self.uzbek:
+            return "o'zbek tili (lotin yozuvi)"
+        return self.cfg.video_language if self.cfg.video_engine == "omni" else self.cfg.channel_language
+
     def _system(self) -> str:
         return (
             f"Sen \"{self.cfg.channel_name}\" YouTube kanalining kontent muharririsan.\n"
             f"Kanal mavzusi: {self.cfg.channel_topic}.\n"
-            f"Video tili: {self.cfg.video_language if self.cfg.video_engine == 'omni' else self.cfg.channel_language}. "
+            f"Video tili: {self.video_language}. "
             "Kanal egasiga ko'rinadigan mavzu nomlari o'zbek tilida bo'lsin.\n"
             f"{SAFETY_RULES}"
         )
@@ -223,7 +253,8 @@ class AI:
         recent_txt = "\n".join(f"- {t}" for t in recent) or "(hali yo'q)"
         prompt = (
             f"Kanal uchun {count} ta yangi YouTube Shorts mavzusini taklif qil.\n"
-            f"Har biri {self.cfg.video_seconds} soniyalik bitta juda qisqa video uchun: bitta aniq "
+            f"Har biri {'20-24' if self.uzbek else self.cfg.video_seconds} soniyalik bitta juda qisqa video "
+            "uchun: bitta aniq "
             "odob yoki bitta qisqa duo, bolalarga qiziq kundalik vaziyat orqali. "
             "Bolalar va ota-onalar qidiradigan, mavsumga mos (hozirgi sana, yaqin bayramlar) "
             "mavzularni tanla.\n"
@@ -284,7 +315,9 @@ class AI:
         return data
 
     async def write_flow_script(self, topic: str) -> dict:
-        """Google Flow (Veo) uchun 4 ta mustaqil 8 soniyalik sahna: egasi ularni Flow'ga qo'yadi."""
+        """Google Flow (Veo) uchun mustaqil 8 soniyalik sahnalar: egasi ularni Flow'ga qo'yadi."""
+        if self.uzbek:
+            return await self._write_flow_script_uz(topic)
         brand = self.cfg.brand
         prompt = (
             f"Topic: {topic}\n\n"
@@ -318,6 +351,55 @@ class AI:
         data["video_prompt"] = "\n\n".join(f"SCENE {i + 1}: {x}" for i, x in enumerate(data["scenes"]))
         return data
 
+    async def _write_flow_script_uz(self, topic: str) -> dict:
+        """O'zbekcha: Umar va Oysha, 3 ta 8 soniyalik sahna (jami ~24 s)."""
+        prompt = (
+            f"Mavzu: {topic}\n\n"
+            "Write ONE ~24-second vertical YouTube Short (Islamic cartoon for Uzbek kids) whose spoken lines are "
+            f"in {UZ_LANG}: a complete little story in exactly 3 scenes of 8 seconds: 1 = hook / small everyday "
+            "problem, 2 = the child does the right Islamic manner and a family member reacts warmly, 3 = happy "
+            "ending, then a child looks at the camera and says the lesson in one short sentence.\n"
+            "Each scene is generated SEPARATELY in Google Flow (Veo), so every scene prompt must be fully "
+            "self-contained, written in ENGLISH (only the spoken lines are Uzbek, in quotes), and start with: "
+            "'Cute colorful 3D Pixar-style Islamic cartoon for young children, vertical portrait framing, "
+            "8 seconds, one continuous shot, no text, no numbers, no captions on screen.' Then the setting "
+            "(an Uzbek family home or courtyard; same place in all scenes, described the same way), then ALWAYS "
+            f"these exact character descriptions: '{UZ_KIDS}' (Mom only if really needed: 'Oyi: young kind "
+            "Uzbek mother, fair light skin, beige hijab, long cream dress' — warm gentle young woman's voice.) "
+            "Then a strict timeline in seconds: at most 1-2 short spoken lines per scene, 'ONLY <name> speaks' "
+            "with a medium close-up on the speaker, others keep mouths closed; voices: Umar = high sweet voice "
+            "of a real 6-year-old boy, Oysha = very high tiny sweet voice of a real 5-year-old little girl "
+            "(never an adult woman); they speak native Uzbek slowly and clearly. End with 'Soft cheerful "
+            "background music.' Max 110 words per scene. Spoken lines: short, simple everyday Uzbek words a "
+            "5-year-old understands; Arabic phrases as Uzbeks say them (Bismillah, Alhamdulillah, Assalomu "
+            "alaykum). Never show prophets, angels or sacred figures.\n"
+            "Return scenes (3 prompts), narration (all spoken lines in order, 'Ism: matn' per line), "
+            f"title in Uzbek like '<Qiziq savol yoki dars> <emoji> | {self.cfg.brand} #shorts' (max 90 chars), "
+            "description (1-2 Uzbek sentences + #NoorKids #bolalaruchun #multfilm #odob #shorts), "
+            "tags (8-12, Uzbek)."
+        )
+        data = await self._json(prompt, FLOW_SCHEMA, effort="high")
+        data["scenes"] = [x for x in data.get("scenes", []) if x.strip()][:3]
+        if not data["scenes"]:
+            raise AIError("Ssenariyda sahnalar yo'q.")
+        data["video_prompt"] = "\n\n".join(f"SCENE {i + 1}: {x}" for i, x in enumerate(data["scenes"]))
+        return data
+
+    async def write_meta(self, name: str, lines: list[str], transcript: str = "") -> dict:
+        """Kenzay o'zi yozgan ssenariy uchun YouTube sarlavha, tavsif va teglar (o'zbekcha)."""
+        prompt = (
+            f"YouTube Shorts (bolalar uchun islomiy multfilm, qahramonlar Umar va Oysha) nomi: {name}\n"
+            f"Ssenariy qatorlari:\n" + ("\n".join(lines) or "(berilmagan)") + "\n"
+            f"Videoda eshitilgan matn: {transcript or '(yo`q)'}\n\n"
+            "O'zbek tilida (lotin) yoz:\n"
+            f"- title: videoning nomini saqlab, qiziq qilib, 1 ta emoji va oxirida '| {self.cfg.brand} #shorts' "
+            "(90 belgidan oshmasin).\n"
+            "- description: 1-2 sodda gap (ota-onaga qaratilgan, videodagi odobni aytadi) + "
+            "#NoorKids #bolalaruchun #multfilm #odob #shorts.\n"
+            "- tags: 8-12 ta o'zbekcha kalit so'z (bolalar multfilmi, odob, islomiy multfilm, ...)."
+        )
+        return await self._json(prompt, META_SCHEMA, effort="low")
+
     async def transcribe_words(self, path: Path, planned: list[str]) -> list[dict]:
         """Videodagi har bir so'zning vaqtini aniqlaydi (subtitr uchun)."""
         import subprocess
@@ -331,11 +413,13 @@ class AI:
             audio = mp3.read_bytes()
         hint = "\n".join(f"- {line}" for line in planned)
         prompt = (
-            "Transcribe every spoken word of this kids cartoon audio (English, children's voices). "
+            f"Transcribe every spoken word of this kids cartoon audio ({UZ_LANG if self.uzbek else 'English'}, "
+            "children's voices). "
             "Return each word with its start and end time in seconds from the start of the audio, as precisely "
-            "as possible (to 0.05 s). Ignore music. The planned lines are below: use their exact spelling for "
-            "the words you hear (Arabic phrases like Bismillah, Alhamdulillah keep this spelling), but list "
-            "only what is really said, in order, and never repeat a word that is said once.\n"
+            "as possible (to 0.05 s). Ignore music. If planned lines are given below, use their exact spelling "
+            "for the words you hear (Arabic phrases like Bismillah, Alhamdulillah keep this spelling), but list "
+            "only what is really said, in order, and never repeat a word that is said once. Uzbek words are "
+            "written in standard Uzbek Latin spelling (o', g', sh, ch).\n"
             f"Planned lines:\n{hint}")
         response = await self.gemini.aio.models.generate_content(
             model=self.cfg.gemini_text_model,
@@ -344,6 +428,34 @@ class AI:
                 response_mime_type="application/json", response_json_schema=WORDS_SCHEMA))
         words = json.loads(response.text or '{"words": []}')["words"]
         return sorted(words, key=lambda w: w["start"])
+
+    async def check_uz_video(self, path: Path, script: dict) -> dict:
+        """O'zbekcha Flow videosi: gaplar, talaffuz, bolalar ovozi va sahnalar uzilmasligi."""
+        from google.genai import types
+
+        planned = script.get("narration") or "(not given: judge only what you hear)"
+        prompt = (
+            "You are a strict quality checker for a ~24-second kids cartoon made of 3 separately generated "
+            "8-second scenes. Spoken language: Uzbek (Latin). Main characters: Umar (6-year-old boy) and Oysha "
+            f"(5-year-old girl).\nPlanned speech:\n{planned}\n\n"
+            "Colorful kids subtitles burned into the lower part of the frame are INTENTIONAL: never report "
+            "them as a problem. Check: (1) each line is voiced by the right character and only the speaker's "
+            "lips move; (2) no two voices overlap; (3) transcribe every word and compare with the planned lines "
+            "(if given): no missing, extra or garbled words; (4) the Uzbek sounds natural, like a native "
+            "speaker (not Turkish, Kazakh, Russian or a foreign accent; o', g', q, x, h pronounced correctly); "
+            "(5) children sound like real small children (the girl not like an adult woman); (6) Umar and "
+            "Oysha look the same in all 3 scenes (face, skin tone, clothes); (7) no on-screen text or letters "
+            "other than the subtitles; (8) nothing inappropriate for small Muslim children. "
+            "ok=true only if all pass. transcript: what is actually heard. "
+            "issues: short Uzbek list of problems (quote wrong words)."
+        )
+        response = await self.gemini.aio.models.generate_content(
+            model=self.cfg.gemini_text_model,
+            contents=[types.Part.from_bytes(data=path.read_bytes(), mime_type="video/mp4"), prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json", response_json_schema=CHECK_SCHEMA),
+        )
+        return json.loads(response.text or '{"ok": true, "issues": "", "transcript": ""}')
 
     async def check_omni_video(self, path: Path, script: dict) -> dict:
         """Tayyor videoni Gemini ko'radi: gapirayotgan qahramon va lab harakati to'g'rimi."""

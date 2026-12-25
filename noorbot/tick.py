@@ -72,6 +72,7 @@ async def run(loop_minutes: float = 0) -> None:
                 bot.db.set_video_status(vid_id, "deleted")
                 bot.db.set("draft_date", "")  # bugungi vazifalar yangi mavzu bilan qayta yasaladi
         bot.db.set("migr_ext3", True)
+    bot.migrate_uz()  # egasi qarori (2026-dekabr): o'zbekcha, Umar va Oysha, kun ora 19:00
     try:  # bot tashqarisida qo'shilgan katta arxiv fayllari ham kichraytiriladi
         media.shrink_archive(cfg.data_dir / "archive")
     except Exception:
@@ -136,6 +137,15 @@ async def _schedule(bot: NoorBot, cfg) -> None:
             and (now.hour, now.minute) >= (h, m)):
         bot.db.set("draft_date", today)
         bot.spawn(bot.daily_drafts())
+    # Chiqish kuni 10:00 dan keyin: tasdiqlangan video yo'q bo'lsa eslatma (kuniga bir marta).
+    if (bot.post_times() and now.hour >= 10 and bot.db.get("remind_date") != today
+            and bot.is_post_day(now.date())):
+        bot.db.set("remind_date", today)
+        bot.spawn(bot.post_day_reminder())
+    # 12:00 dan keyin: chiqqaniga 3 kun bo'lgan videolar natijasi (kuniga bir marta).
+    if now.hour >= 12 and bot.db.get("results_date") != today:
+        bot.db.set("results_date", today)
+        bot.spawn(bot.check_results())
     # Yakshanba 10:00 dan keyin: haftalik to'plam (kuniga bir marta).
     if now.weekday() == 6 and now.hour >= 10 and bot.db.get("comp_date") != today:
         bot.db.set("comp_date", today)
