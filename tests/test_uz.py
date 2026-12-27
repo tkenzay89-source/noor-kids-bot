@@ -141,6 +141,10 @@ async def scenario(tmp: Path) -> None:
     bot.db.set("last_post_day", (today - timedelta(days=2)).isoformat())
     await bot.job_post(None)
     assert uploaded == [old_q]
+    comp = bot.db.add_video("COMPILATION", {"title": "To'plam", "description": "", "tags": []}, "c")
+    before = bot.db.get("last_post_day")
+    bot._mark_posted(bot.db.video(comp))
+    assert bot.db.get("last_post_day") == before, "haftalik to'plam kun ora jadvalini surmasin"
     print("✓ joylash faqat chiqish kunida")
 
     # 3) /yangi + 3 ta sahna

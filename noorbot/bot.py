@@ -897,7 +897,7 @@ class NoorBot:
             return
         self.db.set_video_status(video_id, "uploaded", youtube_id=yt_id,
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
-        self._mark_posted()
+        self._mark_posted(vid)
         self._archive(vid)
         self._cleanup(vid)
         await self.say(f"✅ Joylandi: https://youtube.com/shorts/{yt_id}")
@@ -918,11 +918,15 @@ class NoorBot:
                        + ("\nVideo tili: <b>O'zbek</b>." if self.uzbek else ""))
         self.db.set_video_status(vid["id"], "uploaded",
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
-        self._mark_posted()
+        self._mark_posted(vid)
         self._archive(vid)
         self._cleanup(vid)
 
-    def _mark_posted(self) -> None:
+    def _mark_posted(self, vid) -> None:
+        """Kun ora jadvali uchun chiqqan kunni belgilaydi. Haftalik to'plam hisobga olinmaydi:
+        aks holda yakshanba to'plami keyingi Shorts'ni bir kunga surib yuboradi."""
+        if vid["topic"] == COMPILATION:
+            return
         self.db.set("last_post_day", datetime.now(self.cfg.timezone).date().isoformat())
 
     async def job_post(self, ctx: ContextTypes.DEFAULT_TYPE) -> None:
