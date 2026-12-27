@@ -156,9 +156,9 @@ async def scenario(tmp: Path) -> None:
     vid = bot.db.video(int(bot.db.get("flow_active")))
     assert vid["status"] == "flow_wait" and vid["topic"] == "Oyim nega yig'ladi"
     script = json.loads((Path(vid["path"]).parent / "script.json").read_text())
-    assert script["need"] == 3 and len(script["lines"]) == 2
+    assert script["need"] == 5 and len(script["lines"]) == 2, script["need"]
     folder = Path(vid["path"]).parent
-    for i, color in enumerate(["0xF5C26B", "0x8BD3E6", "0xB8E0A0"], 1):
+    for i, color in enumerate(["0xF5C26B", "0x8BD3E6", "0xB8E0A0", "0xE6A0C8", "0xA0B8E6"], 1):
         fake_clip(folder / f"clip{i}.mp4", color)
     await bot.finish_flow(vid["id"])
     vid = bot.db.video(vid["id"])
@@ -166,13 +166,13 @@ async def scenario(tmp: Path) -> None:
     assert vid["title"].startswith("Oyim nega yig'ladi"), vid["title"]
     assert bot.ai.planned == script["lines"], "Kenzayning gaplari subtitrga yordam bersin"
     dur = media.duration(Path(vid["path"]))
-    assert 23.5 <= dur <= 24.5, dur
+    assert 39.5 <= dur <= 40.5, dur
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
                             "stream=width,height", "-of", "csv=p=0", vid["path"]],
                            capture_output=True, text=True).stdout.strip()
     assert probe == "720,1280", probe
     assert sent and "✅ bossangiz chiqadi" in sent[-1]["caption"]
-    print(f"✓ 3 ta sahna ulandi: {dur:.1f} s, {probe}, subtitr qo'yildi")
+    print(f"✓ 5 ta sahna ulandi: {dur:.1f} s, {probe}, subtitr qo'yildi")
     demo = tmp.parent / "demo-uz.mp4"
     Path(vid["path"]).replace(demo)
 
@@ -198,7 +198,7 @@ async def scenario(tmp: Path) -> None:
     upd = fake_update("/yangi Bismillahni unutdi!\nOysha: To'xta, Umar!\nUmar: Voy! Bismillah demabman!\n"
                       "Yozuv: NIMANI UNUTDI? 😱\nYozuv: ENDI NIMA QILADI?\nYozuv: BISMILLAHI AVVALAHU VA AXIRAHU\n"
                       "Sarlavha: Bismillahni unutdi! 🍎 | Islomiy multfilm o'zbek tilida #shorts\n"
-                      "Tavsif: Ovqatdan oldin Bismillah aytishni unutsak, nima deymiz? #bismillah\nOvoz: 3", said)
+                      "Tavsif: Ovqatdan oldin Bismillah aytishni unutsak, nima deymiz? #bismillah\nOvoz: 3\nSahna: 3", said)
     await bot.cmd_yangi(upd, None)
     assert "3-sahna ovozini" in said[-1], said[-1]
     vid = bot.db.video(int(bot.db.get("flow_active")))

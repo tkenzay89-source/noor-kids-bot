@@ -32,7 +32,9 @@ log = logging.getLogger(__name__)
 HELP = """<b>Noor Kids boshqaruv boti</b> 🌙
 
 <b>O'zbekcha video (Umar va Oysha)</b>
-/yangi &lt;nom&gt; — yangi video boshlash. Keyin Flow'da yasagan 3 ta sahnani tartib bilan yuborasiz.
+/yangi &lt;nom&gt; — yangi video boshlash. Keyin Flow'da yasagan sahnalarni (standart 5 ta, har biri 8 s)
+  tartib bilan yuborasiz. Boshqa son kerak bo'lsa: <i>Sahna: 3</i> qatori.
+/sahna 5 — har videoda nechta sahna (standart 5, jami ~40 soniya)
   Keyingi qatorlarga (ixtiyoriy): ssenariy gaplari (<i>Umar: ...</i>), <i>Sarlavha: ...</i>, <i>Tavsif: ...</i>, <i>Ovoz: 3</i> (3-sahna ovozini o'zingiz
   yozib yuborasiz).
 /kunora on|off — videolar kun ora chiqadi (on) yoki har kuni (off)
@@ -80,7 +82,8 @@ def _words(title: str) -> set[str]:
     return out
 
 
-_YANGI_KEYS = {"sarlavha": "title", "tavsif": "description", "yozuv": "captions", "ovoz": "voice_scene"}
+_YANGI_KEYS = {"sarlavha": "title", "tavsif": "description", "yozuv": "captions", "ovoz": "voice_scene",
+               "sahna": "scenes"}
 
 
 def parse_yangi(body: str) -> dict:
@@ -88,16 +91,16 @@ def parse_yangi(body: str) -> dict:
     "Sarlavha: ...", "Tavsif: ...", "Yozuv: ..." (har sahnaga bittadan, tartib bilan), "Ovoz: 3"."""
     lines = [x.strip() for x in body.splitlines() if x.strip()]
     out = {"name": lines[0] if lines else "", "lines": [], "captions": [], "title": "", "description": "",
-           "voice_scene": 0}
+           "voice_scene": 0, "scenes": 0}
     for line in lines[1:]:
         key, sep, value = line.partition(":")
         field = _YANGI_KEYS.get(re.sub(r"[^a-z]", "", key.lower())) if sep else None
         value = value.strip().strip("`").strip()
         if field == "captions":
             out["captions"].append(value)
-        elif field == "voice_scene":
+        elif field in ("voice_scene", "scenes"):
             digits = re.findall(r"\d+", value)
-            out["voice_scene"] = int(digits[0]) if digits else 0
+            out[field] = min(int(digits[0]), 10) if digits else 0
         elif field:
             out[field] = value
         else:
@@ -134,6 +137,7 @@ class NoorBot:
             ("auto", self.cmd_auto), ("stats", self.cmd_stats), ("report", self.cmd_report),
             ("youtube", self.cmd_youtube), ("flow", self.cmd_flow), ("subs", self.cmd_subs),
             ("yangi", self.cmd_yangi), ("new", self.cmd_yangi), ("kunora", self.cmd_kunora),
+            ("sahna", self.cmd_sahna),
         ]:
             self.app.add_handler(CommandHandler(name, self._owner_only(fn)))
         self.app.add_handler(MessageHandler(
@@ -154,15 +158,19 @@ class NoorBot:
     def uzbek(self) -> bool:
         return self.db.get("lang") == "uz"
 
+    def scene_count(self) -> int:
+        return max(1, min(10, int(self.db.get("scene_count", 5) or 5)))
+
     def apply_lang(self) -> None:
         """Bazadagi "lang" sozlamasini AI va YouTube qismlariga yetkazadi."""
+        self.ai.scene_count = self.scene_count()
         if self.uzbek:
             self.ai.lang = "uz"
             self.yt.lang_override = "uz"
 
     def migrate_uz(self) -> None:
         """Bir martalik: kanal o'zbekchaga o'tadi (Kenzayning 2026-dekabr rejasi).
-        Kun ora 1 ta video 19:00 da, Umar va Oysha, 3 ta 8 soniyalik sahna, bot o'zi ssenariy yozmaydi
+        Kun ora 1 ta video 19:00 da, Umar va Oysha, 8 soniyalik sahnalar (/sahna), bot o'zi ssenariy yozmaydi
         (Kenzay tayyor ssenariylardan Flow'da sahna yasab, /yangi bilan yuboradi)."""
         if self.db.get("migr_uz1"):
             return
@@ -365,6 +373,14 @@ class NoorBot:
         else:
             await update.message.reply_text("Subtitr o'chirilgan. Yoqish: /subs on")
 
+    async def cmd_sahna(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if ctx.args and ctx.args[0].isdigit() and 1 <= int(ctx.args[0]) <= 10:
+            self.db.set("scene_count", int(ctx.args[0]))
+            self.apply_lang()
+        n = self.scene_count()
+        await update.message.reply_text(
+            f"Har videoda {n} ta sahna (har biri 8 soniya, jami ~{n * 8} soniya).\nO'zgartirish: /sahna 5")
+
     async def cmd_kunora(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if ctx.args and ctx.args[0].lower() in ("on", "off"):
             self.db.set("post_every", 2 if ctx.args[0].lower() == "on" else 1)
@@ -387,7 +403,8 @@ class NoorBot:
         name, planned = parsed["name"], parsed["lines"]
         workdir = self.cfg.videos_dir / ("flow-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
         workdir.mkdir(parents=True, exist_ok=True)
-        script = {"title": name, "description": "", "tags": [], "own": True, "need": 3,
+        need = parsed["scenes"] or self.scene_count()
+        script = {"title": name, "description": "", "tags": [], "own": True, "need": need,
                   "narration": "\n".join(planned), "lines": planned, "scenes": [],
                   "captions": parsed["captions"], "yt_title": parsed["title"],
                   "yt_description": parsed["description"], "voice_scene": parsed["voice_scene"]}
@@ -396,8 +413,9 @@ class NoorBot:
         self.db.set("flow_active", video_id)
         await update.message.reply_html(
             f"🎬 #{video_id} <b>{html.escape(name)}</b> boshlandi.\n"
-            "Flow'da yasagan <b>3 ta sahnani</b> (har biri 8 soniya, 9:16) tartib bilan shu yerga yuboring: "
-            "1-sahna, 2-sahna, 3-sahna. Bot ularni ulaydi, o'zbekcha subtitr qo'yadi va sizga ko'rsatadi."
+            f"Flow'da yasagan <b>{need} ta sahnani</b> (har biri 8 soniya, 9:16) tartib bilan shu yerga yuboring: "
+            + ", ".join(f"{i}-sahna" for i in range(1, need + 1))
+            + ". Bot ularni ulaydi, o'zbekcha subtitr qo'yadi va sizga ko'rsatadi."
             + self._yangi_summary(script))
 
     @staticmethod
@@ -505,7 +523,7 @@ class NoorBot:
             old.unlink()
         f = await media_obj.get_file(read_timeout=120)
         await f.download_to_drive(Path(vid["path"]).parent / f"voice{ext}", read_timeout=300)
-        need = sc.get("need") or 3
+        need = sc.get("need") or self.scene_count()
         clips = self._flow_clips(vid)
         if len(clips) >= need:
             await m.reply_text(f"🎙 #{vid['id']}: ovoz qabul qilindi. Ulab, tekshiryapman...")
@@ -540,8 +558,9 @@ class NoorBot:
             return
         note = ""
         dur = await asyncio.to_thread(media.duration, path)
-        if self.uzbek and not 19.5 <= dur <= 25:
-            note += f"\n\nℹ️ Uzunligi {dur:.0f} soniya (reja: 20–24 s)."
+        plan = int(script.get("need") or len(clips)) * 8
+        if self.uzbek and not plan - 4.5 <= dur <= plan + 1:
+            note += f"\n\nℹ️ Uzunligi {dur:.0f} soniya (reja: {plan - 4}–{plan} s)."
         # Kenzayning qarori (27-dekabr): tepadagi "Ekrandagi yozuv" qo'yilmaydi, faqat pastdagi subtitr qoladi.
         # "Yozuv:" qatorlari baribir qabul qilinadi (gap deb hisoblanmasligi uchun), lekin videoga yozilmaydi.
         captions = [(a, b, text) for (a, b), text in zip(starts, script.get("captions") or [])
@@ -693,7 +712,8 @@ class NoorBot:
             self.db.set("flow_active", vid["id"])
             script = json.loads((Path(vid["path"]).parent / "script.json").read_text())
             if script.get("own"):
-                await self.say(f"🔁 #{vid['id']}: 3 ta sahnani qaytadan tartib bilan yuboring."
+                await self.say(f"🔁 #{vid['id']}: {script.get('need') or self.scene_count()} ta sahnani qaytadan "
+                               "tartib bilan yuboring."
                                + (f" {script['voice_scene']}-sahna ovozini ham qayta yuboring."
                                   if script.get("voice_scene") else ""))
             else:

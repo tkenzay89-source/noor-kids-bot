@@ -18,7 +18,7 @@ Bot faqat sizga (egasiga) javob beradi, boshqa odamlar undan foydalana olmaydi.
 
 Kanal tomoshabinlarining aksariyati O'zbekistondan, shuning uchun bot o'zbekcha videolarga o'tdi:
 
-- Qahramonlar: **Umar** (6 yosh) va **Oysha** (5 yosh). Har video **3 ta 8 soniyalik** sahna, jami 20–24 soniya.
+- Qahramonlar: **Umar** (6 yosh) va **Oysha** (5 yosh). Har video **5 ta 8 soniyalik** sahna, jami ~40 soniya (`/sahna N` bilan o'zgartiriladi, `/yangi` da `Sahna: N` qatori bitta video uchun).
 - Sahnalarni Kenzay Google Flow'da tayyor ssenariylardan yasaydi va botga yuboradi:
   `/yangi Oyim nega yig'ladi` (ixtiyoriy: keyingi qatorlarda ssenariy gaplari), keyin 3 ta klip tartib bilan.
 - `/yangi` xabariga ssenariy faylidagi (`noor-kids-5-short.md`) qo'shimchalarni ham yozish mumkin:
