@@ -35,6 +35,7 @@ HELP = """<b>Noor Kids boshqaruv boti</b> 🌙
 /yangi &lt;nom&gt; — yangi video boshlash. Keyin Flow'da yasagan sahnalarni (standart 5 ta, har biri 8 s)
   tartib bilan yuborasiz. Boshqa son kerak bo'lsa: <i>Sahna: 3</i> qatori.
 /sahna 5 — har videoda nechta sahna (standart 5, jami ~40 soniya)
+/promptlar — navbatdagi tayyor promptlar (bot har kuni bittasini yuboradi)
   Keyingi qatorlarga (ixtiyoriy): ssenariy gaplari (<i>Umar: ...</i>), <i>Sarlavha: ...</i>, <i>Tavsif: ...</i>, <i>Ovoz: 3</i> (3-sahna ovozini o'zingiz
   yozib yuborasiz).
 /kunora on|off — videolar kun ora chiqadi (on) yoki har kuni (off)
@@ -57,6 +58,8 @@ HELP = """<b>Noor Kids boshqaruv boti</b> 🌙
 """
 
 COMPILATION = "COMPILATION"  # haftalik to'plam yozuvining "topic" qiymati
+# Tayyor Flow promptlari navbati (repoda): bot har kuni bittasini Telegram'ga yuboradi.
+PROMPT_QUEUE = Path(__file__).resolve().parent.parent / "prompts" / "navbat.json"
 TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
 
@@ -137,7 +140,7 @@ class NoorBot:
             ("auto", self.cmd_auto), ("stats", self.cmd_stats), ("report", self.cmd_report),
             ("youtube", self.cmd_youtube), ("flow", self.cmd_flow), ("subs", self.cmd_subs),
             ("yangi", self.cmd_yangi), ("new", self.cmd_yangi), ("kunora", self.cmd_kunora),
-            ("sahna", self.cmd_sahna),
+            ("sahna", self.cmd_sahna), ("promptlar", self.cmd_promptlar),
         ]:
             self.app.add_handler(CommandHandler(name, self._owner_only(fn)))
         self.app.add_handler(MessageHandler(
@@ -372,6 +375,64 @@ class NoorBot:
                                             "rangli yozuv qo'shadi. O'chirish: /subs off")
         else:
             await update.message.reply_text("Subtitr o'chirilgan. Yoqish: /subs on")
+
+    # ---------------- kunlik tayyor promptlar ----------------
+    def prompt_queue(self) -> list[dict]:
+        """Hali yuborilmagan tayyor promptlar (prompts/navbat.json tartibida)."""
+        try:
+            items = json.loads(PROMPT_QUEUE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        sent = set(self.db.get("prompts_sent", []) or [])
+        return [i for i in items if i.get("name") and i.get("scenes") and i["name"] not in sent]
+
+    async def cmd_promptlar(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        q = self.prompt_queue()
+        lines = [f"📋 Navbatdagi tayyor promptlar: {len(q)} ta (har kuni {self.cfg.draft_time} da bittadan)."]
+        lines += [f"{n}. {i['name']}" for n, i in enumerate(q, 1)]
+        await update.message.reply_text("\n".join(lines))
+
+    async def send_daily_prompt(self) -> int | None:
+        """Navbatdagi videoning promptlarini yuboradi va kliplarni kutadigan vazifa ochadi (/yangi kabi)."""
+        queue = self.prompt_queue()
+        if not queue:
+            if self.db.get("prompts_empty_said") != datetime.now(self.cfg.timezone).date().isoformat():
+                self.db.set("prompts_empty_said", datetime.now(self.cfg.timezone).date().isoformat())
+                await self.say("📋 Bugun uchun tayyor prompt yo'q: navbat tugadi. Yangi promptlar qo'shilgach "
+                               "ertasi kuni ertalab keladi.")
+            return None
+        item = queue[0]
+        need = len(item["scenes"])
+        lines = re.findall(r"says?[^\"]{0,40}in Uzbek[^\"]*:\s*\"([^\"]+)\"|"
+                           r"(?:whispers|answers|asks)[^\"]{0,40}in Uzbek[^\"]*:\s*\"([^\"]+)\"",
+                           " ".join(item["scenes"]))
+        planned = [a or b for a, b in lines]
+        workdir = self.cfg.videos_dir / ("flow-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
+        workdir.mkdir(parents=True, exist_ok=True)
+        script = {"title": item["name"], "description": "", "tags": [], "own": True, "need": need,
+                  "narration": "\n".join(planned), "lines": planned, "scenes": item["scenes"], "captions": [],
+                  "yt_title": item.get("title", ""), "yt_description": item.get("description", ""),
+                  "voice_scene": 0}
+        (workdir / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2))
+        video_id = self.db.add_video(item["name"], script, str(workdir / "final.mp4"), status="flow_wait")
+        active = self.db.video(int(self.db.get("flow_active", 0) or 0))
+        waiting = active is not None and active["status"] == "flow_wait"
+        if not waiting:  # oldingi video kliplari hali kelmagan bo'lsa, kliplar avval o'shanga boradi (tartib bilan)
+            self.db.set("flow_active", video_id)
+        sent = list(self.db.get("prompts_sent", []) or [])
+        self.db.set("prompts_sent", sent + [item["name"]])
+        await self.say(
+            f"🎬 #{video_id} <b>Bugungi video: {html.escape(item['name'])}</b>\n\n"
+            f"Google Flow'da <b>9:16, 8 soniya</b>, Umar va Oysha rasmlarini namuna (reference) qilib qo'shing. "
+            f"Quyidagi {need} ta sahnani alohida yasang va {need} ta klipni tartib bilan shu yerga yuboring: "
+            "bot ularni ulaydi, subtitr qo'yadi va ✅ uchun sizga ko'rsatadi."
+            + (f"\n\nℹ️ {html.escape(item['note'])}" if item.get("note") else "")
+            + (f"\n\n⏳ Avval #{active['id']} <b>{html.escape(active['topic'])}</b> kliplarini kutyapman, "
+               "keyin shu videoniki." if waiting else ""))
+        for i, scene in enumerate(item["scenes"], 1):
+            await self.say(f"<b>{html.escape(item['name'])}: {i}-sahna</b> (bosib nusxalang):\n"
+                           f"<code>{html.escape(scene)}</code>")
+        return video_id
 
     async def cmd_sahna(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if ctx.args and ctx.args[0].isdigit() and 1 <= int(ctx.args[0]) <= 10:
