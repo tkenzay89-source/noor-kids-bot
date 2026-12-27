@@ -33,8 +33,7 @@ HELP = """<b>Noor Kids boshqaruv boti</b> 🌙
 
 <b>O'zbekcha video (Umar va Oysha)</b>
 /yangi &lt;nom&gt; — yangi video boshlash. Keyin Flow'da yasagan 3 ta sahnani tartib bilan yuborasiz.
-  Keyingi qatorlarga (ixtiyoriy): ssenariy gaplari (<i>Umar: ...</i>), <i>Yozuv: ...</i> (har sahnaga bittadan,
-  ekranning tepasida chiqadi), <i>Sarlavha: ...</i>, <i>Tavsif: ...</i>, <i>Ovoz: 3</i> (3-sahna ovozini o'zingiz
+  Keyingi qatorlarga (ixtiyoriy): ssenariy gaplari (<i>Umar: ...</i>), <i>Sarlavha: ...</i>, <i>Tavsif: ...</i>, <i>Ovoz: 3</i> (3-sahna ovozini o'zingiz
   yozib yuborasiz).
 /kunora on|off — videolar kun ora chiqadi (on) yoki har kuni (off)
 
@@ -406,8 +405,6 @@ class NoorBot:
         out = []
         if script["lines"]:
             out.append(f"🗣 Gaplar: {len(script['lines'])} ta")
-        if script["captions"]:
-            out.append("🔤 Ekrandagi yozuv: " + " / ".join(html.escape(c) for c in script["captions"]))
         if script["yt_title"]:
             out.append(f"📌 Sarlavha: {html.escape(script['yt_title'])}")
         if script["yt_description"]:
@@ -545,7 +542,10 @@ class NoorBot:
         dur = await asyncio.to_thread(media.duration, path)
         if self.uzbek and not 19.5 <= dur <= 25:
             note += f"\n\nℹ️ Uzunligi {dur:.0f} soniya (reja: 20–24 s)."
-        captions = [(a, b, text) for (a, b), text in zip(starts, script.get("captions") or []) if text]
+        # Kenzayning qarori (27-dekabr): tepadagi "Ekrandagi yozuv" qo'yilmaydi, faqat pastdagi subtitr qoladi.
+        # "Yozuv:" qatorlari baribir qabul qilinadi (gap deb hisoblanmasligi uchun), lekin videoga yozilmaydi.
+        captions = [(a, b, text) for (a, b), text in zip(starts, script.get("captions") or [])
+                    if text and self.db.get("top_captions", False)]
         words: list[dict] = []
         if self.db.get("subs", True):
             try:
@@ -897,7 +897,7 @@ class NoorBot:
             return
         self.db.set_video_status(video_id, "uploaded", youtube_id=yt_id,
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
-        self._mark_posted()
+        self._mark_posted(vid)
         self._archive(vid)
         self._cleanup(vid)
         await self.say(f"✅ Joylandi: https://youtube.com/shorts/{yt_id}")
@@ -918,11 +918,15 @@ class NoorBot:
                        + ("\nVideo tili: <b>O'zbek</b>." if self.uzbek else ""))
         self.db.set_video_status(vid["id"], "uploaded",
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
-        self._mark_posted()
+        self._mark_posted(vid)
         self._archive(vid)
         self._cleanup(vid)
 
-    def _mark_posted(self) -> None:
+    def _mark_posted(self, vid) -> None:
+        """Kun ora jadvali uchun chiqqan kunni belgilaydi. Haftalik to'plam hisobga olinmaydi:
+        aks holda yakshanba to'plami keyingi Shorts'ni bir kunga surib yuboradi."""
+        if vid["topic"] == COMPILATION:
+            return
         self.db.set("last_post_day", datetime.now(self.cfg.timezone).date().isoformat())
 
     async def job_post(self, ctx: ContextTypes.DEFAULT_TYPE) -> None:

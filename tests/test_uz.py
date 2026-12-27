@@ -141,6 +141,10 @@ async def scenario(tmp: Path) -> None:
     bot.db.set("last_post_day", (today - timedelta(days=2)).isoformat())
     await bot.job_post(None)
     assert uploaded == [old_q]
+    comp = bot.db.add_video("COMPILATION", {"title": "To'plam", "description": "", "tags": []}, "c")
+    before = bot.db.get("last_post_day")
+    bot._mark_posted(bot.db.video(comp))
+    assert bot.db.get("last_post_day") == before, "haftalik to'plam kun ora jadvalini surmasin"
     print("✓ joylash faqat chiqish kunida")
 
     # 3) /yangi + 3 ta sahna
@@ -216,7 +220,8 @@ async def scenario(tmp: Path) -> None:
     for t, name in [(2, "cap1"), (16, "cap3")]:
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(t), "-i", vid["path"], "-frames:v", "1",
                         str(tmp.parent / f"{name}.png")], check=True)
-    print(f"✓ to'liq ssenariy: {dur:.1f} s, tayyor sarlavha, yozuvlar, 3-sahna ovozi ({mean:.0f} dB)")
+    assert "Ekrandagi yozuv" not in " ".join(said)
+    print(f"✓ to'liq ssenariy: {dur:.1f} s, tayyor sarlavha, tepada yozuvsiz, 3-sahna ovozi ({mean:.0f} dB)")
 
     # 6) Subtitr: o'zbekcha belgilar
     ass = subs.build_ass([{"word": "Yigʻlama", "start": 0, "end": 0.5}])
