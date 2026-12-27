@@ -61,6 +61,9 @@ class FakeAI:
         return {"title": f"{name} 😢 | Noor Kids #shorts", "description": "Sinov tavsifi #NoorKids",
                 "tags": ["bolalar multfilmi", "odob"]}
 
+    async def same_lesson(self, topic, past):
+        return topic == "Davom 0"  # kanalda bor deb hisoblaymiz
+
     async def find_ideas(self, count, recent, extra=""):
         self.extra = extra
         return [{"topic": f"Davom {i}", "hook": "..."} for i in range(count)]
@@ -187,6 +190,7 @@ async def scenario(tmp: Path) -> None:
     assert len(said) == 1
     await bot.continuation_ideas(vid["id"])
     assert "Umar va Oysha" in bot.ai.extra
+    assert "Davom 0" not in said[-1] and "Davom 1" in said[-1], "takror mavzu tashlanishi kerak"
     print("✓ 3 kunlik natija:\n" + said[0].replace("<b>", "").replace("</b>", ""))
 
     # 5) Ssenariy faylidagi to'liq /yangi: yozuv, tayyor sarlavha/tavsif, alohida ovoz, har xil uzunlik

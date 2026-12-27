@@ -285,7 +285,7 @@ class NoorBot:
         if ctx.args and ctx.args[0].isdigit():
             count = max(1, min(10, int(ctx.args[0])))
         await update.message.reply_text("🔎 Mavzular izlanmoqda...")
-        ideas = await self.ai.find_ideas(count, await self.all_lessons() + self.db.recent_topics())
+        ideas = await self.new_ideas(count)
         ids = self.db.add_ideas(ideas)
         for idea_id, idea in zip(ids, ideas):
             kb = InlineKeyboardMarkup([[InlineKeyboardButton(
@@ -752,6 +752,8 @@ class NoorBot:
         """Yakshanba: haftaning videolaridan 4-5 daqiqalik to'plam (pulli AI ishlatilmaydi)."""
         since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
         folder = self.cfg.data_dir / "archive"
+        if self.uzbek:  # o'zbekcha to'plamga inglizcha (Ali va Zahro) videolar aralashmasin
+            since = max(since, self.db.get("uz_since") or "")
         clips = [(folder / f"{v['id']}.mp4", (v["title"] or v["topic"]).split("|")[0].strip())
                  for v in self.db.uploaded_since(since) if v["topic"] != COMPILATION]
         clips = [c for c in clips if c[0].exists()]
@@ -998,7 +1000,7 @@ class NoorBot:
         for _ in range(4):
             idea = self.db.next_unused_idea()
             if not idea:
-                ideas = await self.ai.find_ideas(6, await self.all_lessons() + self.db.recent_topics())
+                ideas = await self.new_ideas(6)
                 self.db.add_ideas(ideas)
                 idea = self.db.next_unused_idea()
             if not idea:
@@ -1123,14 +1125,34 @@ class NoorBot:
                 "💡 Davomi uchun mavzular", callback_data=f"cont:{res['id']}")]])
         return "\n".join(lines), {"reply_markup": kb} if kb else {}
 
+    async def _only_new(self, ideas: list[dict], past: list[str]) -> list[dict]:
+        """Kanalda bor, navbatda turgan yoki avval taklif qilingan mavzu bilan bir xil odob/duoni
+        o'rgatadigan g'oyalarni tashlab yuboradi (AI har birini alohida solishtiradi)."""
+        known = past + self.db.recent_topics()
+        out: list[dict] = []
+        for idea in ideas:
+            try:
+                if await self.ai.same_lesson(idea["topic"], known + [i["topic"] for i in out]):
+                    log.info("Takror g'oya tashlab ketildi")
+                    continue
+            except Exception:
+                log.exception("Takror tekshiruvi ishlamadi")
+            out.append(idea)
+        return out
+
+    async def new_ideas(self, count: int, extra: str = "") -> list[dict]:
+        """Faqat yangi (takrorlanmaydigan) g'oyalar: kerakli sondan ko'proq so'rab, takrorlarini olib tashlaydi."""
+        past = await self.all_lessons()
+        ideas = await self.ai.find_ideas(count + 3, past + self.db.recent_topics(), extra=extra)
+        return (await self._only_new(ideas, past))[:count]
+
     async def continuation_ideas(self, video_id: int) -> None:
         vid = self.db.video(video_id)
         if not vid:
             return
         try:
-            ideas = await self.ai.find_ideas(
-                3, await self.all_lessons() + self.db.recent_topics(),
-                extra=(f"\"{vid['title']}\" videosi yaxshi ko'rildi. Shu mavzuning davomi yoki shunga o'xshash "
+            ideas = await self.new_ideas(
+                3, extra=(f"\"{vid['title']}\" videosi yaxshi ko'rildi. Shu mavzuning davomi yoki shunga o'xshash "
                        "vaziyatlar bo'lgan, Umar va Oysha ishtirokidagi mavzularni taklif qil."))
         except Exception as exc:
             log.exception("Davom mavzulari topilmadi")
@@ -1208,7 +1230,10 @@ class NoorBot:
         await self.say("\n".join(lines))
 
         try:
-            advice = await self.ai.weekly_advice({"channel": ch, **week})
+            past = await self.all_lessons()
+            advice = await self.ai.weekly_advice({"channel": ch, **week}, past)
+            advice["next_topics"] = [i["topic"] for i in await self._only_new(
+                [{"topic": t, "hook": ""} for t in advice["next_topics"]], past)]
         except Exception as exc:
             log.exception("Tahlil xatosi")
             await self.say(f"⚠️ Takliflar tayyorlanmadi: {html.escape(str(exc)[:300])}")
@@ -1216,9 +1241,9 @@ class NoorBot:
         text = [f"🧠 <b>Tahlil</b>\n{html.escape(advice['summary'])}", "", "<b>💡 Takliflar:</b>"]
         text += [f"• {html.escape(s)}" for s in advice["suggestions"]]
         text += ["", "<b>📝 Kelasi hafta mavzulari:</b>"]
-        text += [f"• {html.escape(t)}" for t in advice["next_topics"]]
+        text += [f"• {html.escape(t)}" for t in advice["next_topics"]] or ["(yangi mavzu topilmadi)"]
         self.db.add_ideas([{"topic": t, "hook": ""} for t in advice["next_topics"]])
-        text += ["", "(Bu mavzular g'oyalar ro'yxatiga qo'shildi.)"]
+        text += ["", "(Bu mavzular kanalda oldin bo'lmagan, g'oyalar ro'yxatiga qo'shildi.)"]
         await self.say("\n".join(text))
 
     async def on_error(self, update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:

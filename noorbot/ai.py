@@ -521,14 +521,19 @@ class AI:
             raise AIError("Ssenariyda sahnalar yo'q.")
         return data
 
-    async def weekly_advice(self, stats: dict) -> dict:
+    async def weekly_advice(self, stats: dict, past: list[str] | None = None) -> dict:
+        past_txt = "\n".join(f"- {t}" for t in (past or [])) or "(yo'q)"
         prompt = (
             "Quyida kanalning oxirgi 7 kunlik statistikasi (JSON). Uni tahlil qil va "
             "kanal egasiga o'zbek tilida, sodda qilib yoz:\n"
             "- summary: 3-4 gapda nima yaxshi, nima yomon.\n"
             "- suggestions: o'sish uchun 3-5 ta aniq, amaliy maslahat "
             "(sarlavha, birinchi 2 soniya, joylash vaqti, mavzu tanlash va h.k.).\n"
-            "- next_topics: kelasi hafta uchun 5 ta mavzu.\n\n"
-            f"{json.dumps(stats, ensure_ascii=False, indent=1)}"
+            "- next_topics: kelasi hafta uchun 5 ta YANGI mavzu"
+            + (" (qahramonlar Umar va Oysha, qiziq kundalik vaziyat orqali)" if self.uzbek else "") + ". "
+            "Quyidagi ro'yxatdagi videolar kanalda allaqachon bor yoki navbatda: ular bilan bir xil odob yoki "
+            "duoni (boshqa so'zlar yoki boshqa tilda bo'lsa ham) qayta taklif qilma.\n"
+            f"Avvalgi videolar:\n{past_txt}\n\n"
+            f"Statistika:\n{json.dumps(stats, ensure_ascii=False, indent=1)}"
         )
         return await self._json(prompt, ADVICE_SCHEMA, effort="high")
