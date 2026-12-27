@@ -137,6 +137,11 @@ async def _schedule(bot: NoorBot, cfg) -> None:
             and (now.hour, now.minute) >= (h, m)):
         bot.db.set("draft_date", today)
         bot.spawn(bot.daily_drafts())
+    # Har kuni DRAFT_TIME (07:00) dan keyin: navbatdagi tayyor Flow promptlari (kuniga bir marta).
+    if (bot.uzbek and bot.db.get("daily_prompts", True) and bot.db.get("prompt_date") != today
+            and (now.hour, now.minute) >= (h, m)):
+        bot.db.set("prompt_date", today)
+        bot.spawn(bot.send_daily_prompt())
     # Chiqish kuni 10:00 dan keyin: tasdiqlangan video yo'q bo'lsa eslatma (kuniga bir marta).
     if (bot.post_times() and now.hour >= 10 and bot.db.get("remind_date") != today
             and bot.is_post_day(now.date())):

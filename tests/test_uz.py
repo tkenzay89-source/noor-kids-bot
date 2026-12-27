@@ -227,6 +227,18 @@ async def scenario(tmp: Path) -> None:
     assert "Ekrandagi yozuv" not in " ".join(said)
     print(f"✓ to'liq ssenariy: {dur:.1f} s, tayyor sarlavha, tepada yozuvsiz, 3-sahna ovozi ({mean:.0f} dB)")
 
+    # 6) Kunlik tayyor promptlar (prompts/navbat.json)
+    said.clear()
+    q = bot.prompt_queue()
+    assert q and q[0]["name"] == "Buvijonning ko'zoynagi qani?", [i["name"] for i in q]
+    vid_id = await bot.send_daily_prompt()
+    assert len(said) == 1 + len(q[0]["scenes"]), len(said)
+    assert "Buvijonning ko&#x27;zoynagi qani?: 5-sahna" in said[-1] and "&quot;" in said[-1], said[-1][:80]
+    sc = json.loads((Path(bot.db.video(vid_id)["path"]).parent / "script.json").read_text())
+    assert sc["need"] == 5 and len(sc["lines"]) == 5 and sc["yt_title"].startswith("Buvijonning"), sc["lines"]
+    assert bot.prompt_queue()[0]["name"] == "Yangi do'st", "yuborilgani qayta yuborilmasin"
+    print(f"✓ kunlik prompt: {len(said)} xabar, {len(sc['lines'])} ta gap subtitr uchun")
+
     # 6) Subtitr: o'zbekcha belgilar
     ass = subs.build_ass([{"word": "Yigʻlama", "start": 0, "end": 0.5}])
     assert "YIG‘LAMA" in ass
