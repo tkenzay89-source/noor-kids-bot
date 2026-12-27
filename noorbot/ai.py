@@ -162,6 +162,7 @@ class AI:
         self.cfg = cfg
         # Bot bazadagi "lang" sozlamasiga qarab buni "uz" qiladi (o'zbekcha kanal rejimi).
         self.lang = "uz" if cfg.video_language.lower().startswith(("uz", "o'z")) else "en"
+        self.scene_count = 5  # o'zbekcha videoda nechta 8 soniyalik sahna (bot bazadagi sozlamadan o'rnatadi)
         if cfg.llm_provider == "claude":
             self.client = anthropic.AsyncAnthropic(api_key=cfg.anthropic_api_key)
         else:
@@ -172,6 +173,10 @@ class AI:
     @property
     def uzbek(self) -> bool:
         return self.lang == "uz"
+
+    @property
+    def uz_seconds(self) -> str:
+        return f"{self.scene_count * 8 - 4}-{self.scene_count * 8}"
 
     @property
     def video_language(self) -> str:
@@ -252,7 +257,7 @@ class AI:
         recent_txt = "\n".join(f"- {t}" for t in recent) or "(hali yo'q)"
         prompt = (
             f"Kanal uchun {count} ta yangi YouTube Shorts mavzusini taklif qil.\n"
-            f"Har biri {'20-24' if self.uzbek else self.cfg.video_seconds} soniyalik bitta juda qisqa video "
+            f"Har biri {self.uz_seconds if self.uzbek else self.cfg.video_seconds} soniyalik bitta qisqa video "
             "uchun: bitta aniq "
             "odob yoki bitta qisqa duo, bolalarga qiziq kundalik vaziyat orqali. "
             "Bolalar va ota-onalar qidiradigan, mavsumga mos (hozirgi sana, yaqin bayramlar) "
@@ -351,13 +356,19 @@ class AI:
         return data
 
     async def _write_flow_script_uz(self, topic: str) -> dict:
-        """O'zbekcha: Umar va Oysha, 3 ta 8 soniyalik sahna (jami ~24 s)."""
+        """O'zbekcha: Umar va Oysha, N ta 8 soniyalik sahna (standart 5 ta, jami ~40 s)."""
+        n = self.scene_count
+        shape = ("1 = hook / small everyday problem, 2 = the problem grows or the child hesitates, 3 = the child "
+                 "remembers or learns the right Islamic manner, 4 = the child does it and a family member reacts "
+                 "warmly, 5 = happy ending, then a child looks at the camera and says the lesson in one short "
+                 "sentence" if n >= 5 else
+                 "1 = hook / small everyday problem, 2 = the child does the right Islamic manner and a family "
+                 "member reacts warmly, last = happy ending, a child says the lesson to the camera")
         prompt = (
             f"Mavzu: {topic}\n\n"
-            "Write ONE ~24-second vertical YouTube Short (Islamic cartoon for Uzbek kids) whose spoken lines are "
-            f"in {UZ_LANG}: a complete little story in exactly 3 scenes of 8 seconds: 1 = hook / small everyday "
-            "problem, 2 = the child does the right Islamic manner and a family member reacts warmly, 3 = happy "
-            "ending, then a child looks at the camera and says the lesson in one short sentence.\n"
+            f"Write ONE ~{n * 8}-second vertical YouTube Short (Islamic cartoon for Uzbek kids) whose spoken lines "
+            f"are in {UZ_LANG}: a complete little story that explains the topic well, in exactly {n} scenes of "
+            f"8 seconds: {shape}.\n"
             "Each scene is generated SEPARATELY in Google Flow (Veo), so every scene prompt must be fully "
             "self-contained, written in ENGLISH (only the spoken lines are Uzbek, in quotes), and start with: "
             "'Cute colorful 3D Pixar-style Islamic cartoon for young children, vertical portrait framing, "
@@ -372,13 +383,13 @@ class AI:
             "background music.' Max 110 words per scene. Spoken lines: short, simple everyday Uzbek words a "
             "5-year-old understands; Arabic phrases as Uzbeks say them (Bismillah, Alhamdulillah, Assalomu "
             "alaykum). Never show prophets, angels or sacred figures.\n"
-            "Return scenes (3 prompts), narration (all spoken lines in order, 'Ism: matn' per line), "
+            f"Return scenes ({n} prompts), narration (all spoken lines in order, 'Ism: matn' per line), "
             f"title in Uzbek like '<Qiziq savol yoki dars> <emoji> | {self.cfg.brand} #shorts' (max 90 chars), "
             "description (1-2 Uzbek sentences + #NoorKids #bolalaruchun #multfilm #odob #shorts), "
             "tags (8-12, Uzbek)."
         )
         data = await self._json(prompt, FLOW_SCHEMA, effort="high")
-        data["scenes"] = [x for x in data.get("scenes", []) if x.strip()][:3]
+        data["scenes"] = [x for x in data.get("scenes", []) if x.strip()][:n]
         if not data["scenes"]:
             raise AIError("Ssenariyda sahnalar yo'q.")
         data["video_prompt"] = "\n\n".join(f"SCENE {i + 1}: {x}" for i, x in enumerate(data["scenes"]))
@@ -434,7 +445,8 @@ class AI:
 
         planned = script.get("narration") or "(not given: judge only what you hear)"
         prompt = (
-            "You are a strict quality checker for a ~24-second kids cartoon made of 3 separately generated "
+            f"You are a strict quality checker for a kids cartoon made of {script.get('need') or self.scene_count} "
+            "separately generated "
             "8-second scenes. Spoken language: Uzbek (Latin). Main characters: Umar (6-year-old boy) and Oysha "
             "(5-year-old girl); family members (Oyi = mother, Dada = father, Buvi = grandmother) and pets may "
             f"also appear.\nPlanned speech:\n{planned}\n\n"
@@ -448,7 +460,7 @@ class AI:
             "(if given): no missing, extra or garbled words; (4) the Uzbek sounds natural, like a native "
             "speaker (not Turkish, Kazakh, Russian or a foreign accent; o', g', q, x, h pronounced correctly); "
             "(5) children sound like real small children (the girl not like an adult woman); (6) Umar and "
-            "Oysha look the same in all 3 scenes (face, skin tone, clothes); (7) no on-screen text or letters "
+            "Oysha look the same in all scenes (face, skin tone, clothes); (7) no on-screen text or letters "
             "other than the captions and subtitles; (8) nothing inappropriate for small Muslim children. "
             "ok=true only if all pass. transcript: what is actually heard. "
             "issues: short Uzbek list of problems (quote wrong words)."
