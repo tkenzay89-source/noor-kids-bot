@@ -78,7 +78,7 @@ class FakeYT:
     def video_result(self, yt_id):
         return {"youtube_id": yt_id, "title": "Oyim nega yig'ladi 😢 | Noor Kids #shorts",
                 "published": "2026-12-25T14:00", "views": 640, "likes": 31,
-                "avg_view_sec": 18, "avg_view_pct": 79, "subs_gained": 4}
+                "avg_view_sec": 18, "avg_view_pct": 79, "subs_gained": 4, "shorts_feed_pct": 64}
 
 
 def fake_update(text: str, said: list):
@@ -178,14 +178,47 @@ async def scenario(tmp: Path) -> None:
     said.clear()
     await bot.check_results()
     assert bot.db.video(vid["id"])["youtube_id"] == "abc123XYZ00"
-    assert said and "640" in said[-1] and "Yaxshi ko'rildi" in said[-1], said
+    assert said and "640" in said[-1] and "yana 2 ta" in said[-1] and "Tasmadan kelgani" in said[-1], said
     await bot.check_results()  # ikkinchi marta yubormaydi
     assert len(said) == 1
     await bot.continuation_ideas(vid["id"])
     assert "Umar va Oysha" in bot.ai.extra
     print("✓ 3 kunlik natija:\n" + said[0].replace("<b>", "").replace("</b>", ""))
 
-    # 5) Subtitr: o'zbekcha belgilar
+    # 5) Ssenariy faylidagi to'liq /yangi: yozuv, tayyor sarlavha/tavsif, alohida ovoz, har xil uzunlik
+    said.clear()
+    upd = fake_update("/yangi Bismillahni unutdi!\nOysha: To'xta, Umar!\nUmar: Voy! Bismillah demabman!\n"
+                      "Yozuv: NIMANI UNUTDI? 😱\nYozuv: ENDI NIMA QILADI?\nYozuv: BISMILLAHI AVVALAHU VA AXIRAHU\n"
+                      "Sarlavha: Bismillahni unutdi! 🍎 | Islomiy multfilm o'zbek tilida #shorts\n"
+                      "Tavsif: Ovqatdan oldin Bismillah aytishni unutsak, nima deymiz? #bismillah\nOvoz: 3", said)
+    await bot.cmd_yangi(upd, None)
+    assert "3-sahna ovozini" in said[-1], said[-1]
+    vid = bot.db.video(int(bot.db.get("flow_active")))
+    folder = Path(vid["path"]).parent
+    for i, (color, sec) in enumerate([("0xF5C26B", 5), ("0x8BD3E6", 8), ("0xB8E0A0", 8)], 1):
+        fake_clip(folder / f"clip{i}.mp4", color, sec)
+    # Kenzay yozgan ovoz (bu yerda 880 Hz signal)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=880:duration=4",
+                    "-c:a", "libopus", str(folder / "voice.ogg")], check=True)
+    await bot.finish_flow(vid["id"])
+    vid = bot.db.video(vid["id"])
+    assert vid["status"] == "draft", vid["status"]
+    assert vid["title"] == "Bismillahni unutdi! 🍎 | Islomiy multfilm o'zbek tilida #shorts", vid["title"]
+    assert vid["description"].startswith("Ovqatdan oldin Bismillah"), vid["description"]
+    dur = media.duration(Path(vid["path"]))
+    assert 20.5 <= dur <= 21.5, f"5+8+8 sahna to'liq ulanishi kerak: {dur}"
+    # 3-sahna (13-21 s) ovozi: 880 Hz baland eshitilishi kerak
+    vol = subprocess.run(["ffmpeg", "-v", "info", "-ss", "14", "-t", "3", "-i", vid["path"], "-af",
+                          "bandpass=f=880:width_type=h:w=100,volumedetect", "-f", "null", "-"],
+                         capture_output=True, text=True).stderr
+    mean = float(vol.split("mean_volume:")[1].split("dB")[0])
+    assert mean > -30, f"ovoz qo'yilmagan: {mean} dB"
+    for t, name in [(2, "cap1"), (16, "cap3")]:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(t), "-i", vid["path"], "-frames:v", "1",
+                        str(tmp.parent / f"{name}.png")], check=True)
+    print(f"✓ to'liq ssenariy: {dur:.1f} s, tayyor sarlavha, yozuvlar, 3-sahna ovozi ({mean:.0f} dB)")
+
+    # 6) Subtitr: o'zbekcha belgilar
     ass = subs.build_ass([{"word": "Yigʻlama", "start": 0, "end": 0.5}])
     assert "YIG‘LAMA" in ass
     print("✓ subtitr o‘/g‘ harflari")

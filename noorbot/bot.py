@@ -33,7 +33,9 @@ HELP = """<b>Noor Kids boshqaruv boti</b> 🌙
 
 <b>O'zbekcha video (Umar va Oysha)</b>
 /yangi &lt;nom&gt; — yangi video boshlash. Keyin Flow'da yasagan 3 ta sahnani tartib bilan yuborasiz.
-  Ixtiyoriy: nomdan keyingi qatorlarga ssenariy gaplarini yozing (<i>Umar: ...</i>), subtitr aniqroq chiqadi.
+  Keyingi qatorlarga (ixtiyoriy): ssenariy gaplari (<i>Umar: ...</i>), <i>Yozuv: ...</i> (har sahnaga bittadan,
+  ekranning tepasida chiqadi), <i>Sarlavha: ...</i>, <i>Tavsif: ...</i>, <i>Ovoz: 3</i> (3-sahna ovozini o'zingiz
+  yozib yuborasiz).
 /kunora on|off — videolar kun ora chiqadi (on) yoki har kuni (off)
 
 <b>Mavzu va video</b>
@@ -79,6 +81,31 @@ def _words(title: str) -> set[str]:
     return out
 
 
+_YANGI_KEYS = {"sarlavha": "title", "tavsif": "description", "yozuv": "captions", "ovoz": "voice_scene"}
+
+
+def parse_yangi(body: str) -> dict:
+    """/yangi xabari: 1-qator nom, keyin gaplar ("Umar: ...") va ixtiyoriy kalitli qatorlar:
+    "Sarlavha: ...", "Tavsif: ...", "Yozuv: ..." (har sahnaga bittadan, tartib bilan), "Ovoz: 3"."""
+    lines = [x.strip() for x in body.splitlines() if x.strip()]
+    out = {"name": lines[0] if lines else "", "lines": [], "captions": [], "title": "", "description": "",
+           "voice_scene": 0}
+    for line in lines[1:]:
+        key, sep, value = line.partition(":")
+        field = _YANGI_KEYS.get(re.sub(r"[^a-z]", "", key.lower())) if sep else None
+        value = value.strip().strip("`").strip()
+        if field == "captions":
+            out["captions"].append(value)
+        elif field == "voice_scene":
+            digits = re.findall(r"\d+", value)
+            out["voice_scene"] = int(digits[0]) if digits else 0
+        elif field:
+            out[field] = value
+        else:
+            out["lines"].append(line)
+    return out
+
+
 def is_repeat(title: str, past: list[str]) -> bool:
     """Yangi nom avvalgi videolardan biriga juda o'xshasa True."""
     new = _words(title)
@@ -114,6 +141,8 @@ class NoorBot:
             filters.TEXT & filters.Regex(r"^https?://localhost"), self._owner_only(self.on_oauth_reply)))
         self.app.add_handler(MessageHandler(
             filters.VIDEO | filters.Document.VIDEO, self._owner_only(self.on_flow_clip)))
+        self.app.add_handler(MessageHandler(
+            filters.VOICE | filters.AUDIO | filters.Document.AUDIO, self._owner_only(self.on_flow_voice)))
         self.app.add_handler(CallbackQueryHandler(self.on_button))
         # Tanilmagan har qanday xabar: egasiga yo'l-yo'riq beramiz ("youtube" kabi slashsiz yozilsa ham).
         self.app.add_handler(MessageHandler(filters.ALL, self._owner_only(self.on_other)))
@@ -355,12 +384,14 @@ class NoorBot:
                 "Ixtiyoriy: keyingi qatorlarga ssenariydagi gaplarni yozing (subtitr aniqroq chiqadi):\n"
                 "<code>/yangi Oyim nega yig'ladi\nUmar: ...\nOysha: ...</code>")
             return
-        lines = [x.strip() for x in body.splitlines() if x.strip()]
-        name, planned = lines[0], lines[1:]
+        parsed = parse_yangi(body)
+        name, planned = parsed["name"], parsed["lines"]
         workdir = self.cfg.videos_dir / ("flow-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
         workdir.mkdir(parents=True, exist_ok=True)
         script = {"title": name, "description": "", "tags": [], "own": True, "need": 3,
-                  "narration": "\n".join(planned), "lines": planned, "scenes": []}
+                  "narration": "\n".join(planned), "lines": planned, "scenes": [],
+                  "captions": parsed["captions"], "yt_title": parsed["title"],
+                  "yt_description": parsed["description"], "voice_scene": parsed["voice_scene"]}
         (workdir / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2))
         video_id = self.db.add_video(name, script, str(workdir / "final.mp4"), status="flow_wait")
         self.db.set("flow_active", video_id)
@@ -368,7 +399,22 @@ class NoorBot:
             f"🎬 #{video_id} <b>{html.escape(name)}</b> boshlandi.\n"
             "Flow'da yasagan <b>3 ta sahnani</b> (har biri 8 soniya, 9:16) tartib bilan shu yerga yuboring: "
             "1-sahna, 2-sahna, 3-sahna. Bot ularni ulaydi, o'zbekcha subtitr qo'yadi va sizga ko'rsatadi."
-            + (f"\n\nSsenariy gaplari: {len(planned)} ta qator saqlandi." if planned else ""))
+            + self._yangi_summary(script))
+
+    @staticmethod
+    def _yangi_summary(script: dict) -> str:
+        out = []
+        if script["lines"]:
+            out.append(f"🗣 Gaplar: {len(script['lines'])} ta")
+        if script["captions"]:
+            out.append("🔤 Ekrandagi yozuv: " + " / ".join(html.escape(c) for c in script["captions"]))
+        if script["yt_title"]:
+            out.append(f"📌 Sarlavha: {html.escape(script['yt_title'])}")
+        if script["yt_description"]:
+            out.append("📝 Tavsif saqlandi")
+        if script["voice_scene"]:
+            out.append(f"🎙 {script['voice_scene']}-sahna ovozini alohida yuborasiz (ovozli xabar yoki audio fayl)")
+        return ("\n\n" + "\n".join(out)) if out else ""
 
     async def make_flow_task(self, topic: str, avoid_repeat: bool = False) -> int | None:
         """Flow rejimi: sahna matnlarini egasiga yuboradi, videolarni kutadi."""
@@ -425,7 +471,11 @@ class NoorBot:
         clips = self._flow_clips(vid)
         sc = json.loads((Path(vid["path"]).parent / "script.json").read_text())
         need = sc.get("need") or len(sc["scenes"])
-        if len(clips) >= need:
+        if len(clips) >= need and sc.get("voice_scene") and not self._voice_file(vid):
+            await update.message.reply_text(
+                f"📥 #{vid['id']}: {len(clips)}/{need} sahna qabul qilindi. Endi {sc['voice_scene']}-sahna "
+                "ovozini yuboring (ovozli xabar yoki audio fayl).")
+        elif len(clips) >= need:
             await update.message.reply_text(f"✅ #{vid['id']}: {len(clips)}/{need} qabul qilindi. "
                                             "Ulab, tekshiryapman...")
             self.spawn(self.finish_flow(vid["id"]))
@@ -436,6 +486,37 @@ class NoorBot:
                                             "Keyingisini yuboring.",
                                             reply_markup=kb)
 
+    @staticmethod
+    def _voice_file(vid) -> Path | None:
+        return next(iter(sorted(Path(vid["path"]).parent.glob("voice.*"))), None)
+
+    async def on_flow_voice(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """Odam yozgan ovoz (masalan, duo): ssenariydagi "Ovoz: N" sahnasiga qo'yiladi."""
+        vid = self.db.video(int(self.db.get("flow_active", 0) or 0))
+        sc = (json.loads((Path(vid["path"]).parent / "script.json").read_text())
+              if vid and vid["status"] == "flow_wait" else {})
+        if not sc.get("voice_scene"):
+            await update.message.reply_html(
+                "Ovoz hozir kutilmayapti. Biror sahnaga o'zingiz yozgan ovozni qo'ymoqchi bo'lsangiz, "
+                "/yangi xabariga <code>Ovoz: 3</code> qatorini qo'shing.")
+            return
+        m = update.message
+        media_obj = m.voice or m.audio or m.document
+        ext = ".ogg" if m.voice else Path(getattr(media_obj, "file_name", "") or "a.mp3").suffix or ".mp3"
+        old = self._voice_file(vid)
+        if old:
+            old.unlink()
+        f = await media_obj.get_file(read_timeout=120)
+        await f.download_to_drive(Path(vid["path"]).parent / f"voice{ext}", read_timeout=300)
+        need = sc.get("need") or 3
+        clips = self._flow_clips(vid)
+        if len(clips) >= need:
+            await m.reply_text(f"🎙 #{vid['id']}: ovoz qabul qilindi. Ulab, tekshiryapman...")
+            self.spawn(self.finish_flow(vid["id"]))
+        else:
+            await m.reply_text(f"🎙 #{vid['id']}: {sc['voice_scene']}-sahna ovozi qabul qilindi. "
+                               f"Sahnalar: {len(clips)}/{need}, keyingisini yuboring.")
+
     async def finish_flow(self, video_id: int) -> None:
         vid = self.db.video(video_id)
         if not vid or vid["status"] != "flow_wait":
@@ -443,8 +524,18 @@ class NoorBot:
         self.db.set_video_status(video_id, "flow_build")
         workdir = Path(vid["path"]).parent
         script = json.loads((workdir / "script.json").read_text())
+        clips = self._flow_clips(vid)
+        voices = {}
+        voice = self._voice_file(vid)
+        if voice and script.get("voice_scene") and int(script["voice_scene"]) <= len(clips):
+            voices[int(script["voice_scene"]) - 1] = voice
         try:
-            path = await asyncio.to_thread(media.join_flow_clips, self._flow_clips(vid), Path(vid["path"]))
+            starts, t = [], 0.0
+            for c in clips:
+                d = await asyncio.to_thread(media.duration, c)
+                starts.append((t, t + d))
+                t += d
+            path = await asyncio.to_thread(media.join_flow_clips, clips, Path(vid["path"]), voices)
         except Exception as exc:
             log.exception("Flow videolarini ulashda xato")
             self.db.set_video_status(video_id, "flow_wait")
@@ -454,20 +545,27 @@ class NoorBot:
         dur = await asyncio.to_thread(media.duration, path)
         if self.uzbek and not 19.5 <= dur <= 25:
             note += f"\n\nℹ️ Uzunligi {dur:.0f} soniya (reja: 20–24 s)."
+        captions = [(a, b, text) for (a, b), text in zip(starts, script.get("captions") or []) if text]
+        words: list[dict] = []
         if self.db.get("subs", True):
             try:
                 planned = script.get("lines") or re.findall(
                     r"ONLY \w+ speaks[^:]*:\s*[\"'](.+?)[\"']", " ".join(script["scenes"]))
                 words = await self.ai.transcribe_words(path, planned)
-                if len(words) >= 5:
-                    tmp_out = path.with_name("subtitled.mp4")
-                    await asyncio.to_thread(subs.burn, path, words, tmp_out)
-                    tmp_out.replace(path)
-                else:
+                if len(words) < 5:
+                    words = []
                     note += "\n\nℹ️ Subtitr qo'shilmadi (so'zlar aniqlanmadi)."
             except Exception:
-                log.exception("Subtitr qo'shishda xato")
+                log.exception("Subtitr uchun so'zlar aniqlanmadi")
                 note += "\n\nℹ️ Subtitr qo'shilmadi (xato)."
+        if words or captions:
+            try:
+                tmp_out = path.with_name("subtitled.mp4")
+                await asyncio.to_thread(subs.burn, path, words, tmp_out, captions)
+                tmp_out.replace(path)
+            except Exception:
+                log.exception("Subtitr qo'shishda xato")
+                note += "\n\nℹ️ Yozuvlar qo'shilmadi (xato)."
         transcript = ""
         try:
             check = await (self.ai.check_uz_video(path, script) if self.uzbek
@@ -481,17 +579,20 @@ class NoorBot:
             try:
                 meta = await self.ai.write_meta(script["title"], script.get("lines", []), transcript)
                 script.update(meta)
+                # Ssenariyda tayyor sarlavha/tavsif bo'lsa, aynan o'shalar ishlatiladi (AI faqat teglarni yozadi).
+                script.update({k: script[f"yt_{k}"] for k in ("title", "description") if script.get(f"yt_{k}")})
             except Exception:
                 log.exception("Sarlavha yozilmadi")
-                script.update(title=f"{script['title']} | {self.cfg.brand} #shorts",
-                              description=f"{script['title']}. #NoorKids #bolalaruchun #multfilm #odob #shorts",
+                script.update(title=script.get("yt_title") or f"{script['title']} | {self.cfg.brand} #shorts",
+                              description=script.get("yt_description")
+                              or f"{script['title']}. #NoorKids #bolalaruchun #multfilm #odob #shorts",
                               tags=["bolalar multfilmi", "odob", "islomiy multfilm", "Noor Kids"])
             (workdir / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2))
             self.db.conn.execute("UPDATE videos SET title=?, description=?, tags=? WHERE id=?",
                                  (script["title"], script["description"],
                                   json.dumps(script["tags"], ensure_ascii=False), video_id))
             self.db.conn.commit()
-        for c in self._flow_clips(vid):
+        for c in self._flow_clips(vid) + ([voice] if voice else []):
             c.unlink(missing_ok=True)
         self.db.set_video_status(video_id, "draft")
         kb = InlineKeyboardMarkup([
@@ -592,7 +693,9 @@ class NoorBot:
             self.db.set("flow_active", vid["id"])
             script = json.loads((Path(vid["path"]).parent / "script.json").read_text())
             if script.get("own"):
-                await self.say(f"🔁 #{vid['id']}: 3 ta sahnani qaytadan tartib bilan yuboring.")
+                await self.say(f"🔁 #{vid['id']}: 3 ta sahnani qaytadan tartib bilan yuboring."
+                               + (f" {script['voice_scene']}-sahna ovozini ham qayta yuboring."
+                                  if script.get("voice_scene") else ""))
             else:
                 await self._send_flow_prompts(vid["id"], script)
             return
@@ -811,7 +914,8 @@ class NoorBot:
         await self.say(f"<b>Sarlavha</b> (bosib nusxalang):\n<code>{html.escape(vid['title'])}</code>")
         await self.say(f"<b>Tavsif:</b>\n<code>{html.escape(vid['description'])}</code>\n\n"
                        f"<b>Teglar:</b>\n<code>{html.escape(', '.join(tags))}</code>\n\n"
-                       "Auditoriya: <b>Ha, bolalar uchun</b> ni tanlang.")
+                       "Auditoriya: <b>Ha, bolalar uchun</b> ni tanlang."
+                       + ("\nVideo tili: <b>O'zbek</b>." if self.uzbek else ""))
         self.db.set_video_status(vid["id"], "uploaded",
                                  uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         self._mark_posted()
@@ -979,7 +1083,19 @@ class NoorBot:
     def result_message(self, res: dict, previous: list[dict]) -> tuple[str, dict]:
         views = [r["views"] for r in previous if r.get("views") is not None]
         median = sorted(views)[len(views) // 2] if views else None
-        if median is None:
+        pct = res.get("avg_view_pct")
+        compare = f" Ko'rishlar o'rtachasi: {median} 👁." if median is not None else ""
+        # Ssenariylar faylidagi qoida: ko'rilgan qismi 70% dan yuqori bo'lsa shu mavzuda yana 2 ta,
+        # 50% dan past bo'lsa birinchi 2 soniyani o'zgartirish.
+        if pct is not None and pct > 70:
+            verdict, good = (f"🔥 Ko'rilgan qismi {pct}% (70% dan yuqori): shu mavzuda yana 2 ta video "
+                             f"qiling.{compare}"), True
+        elif pct is not None and pct < 50:
+            verdict, good = (f"📉 Ko'rilgan qismi {pct}% (50% dan past): keyingi videolarda birinchi 2 "
+                             f"soniyani o'zgartiring.{compare}"), False
+        elif pct is not None:
+            verdict, good = f"Ko'rilgan qismi {pct}%: o'rtacha natija.{compare}", False
+        elif median is None:
             verdict, good = "Bu birinchi o'lchov: keyingi videolar shu bilan solishtiriladi.", True
         elif res["views"] >= max(median * 1.3, median + 20):
             verdict, good = (f"🔥 Yaxshi ko'rildi: o'rtachadan ({median} 👁) ancha ko'p. "
@@ -992,8 +1108,10 @@ class NoorBot:
                  f"https://youtube.com/shorts/{res['youtube_id']}",
                  f"👁 Ko'rishlar: <b>{res['views']}</b>   👍 Layklar: {res['likes']}"]
         if res.get("avg_view_sec") is not None:
-            lines.append(f"⏱ O'rtacha ko'rilgan: {res['avg_view_sec']} s ({res['avg_view_pct']}%)"
+            lines.append(f"⏱ Ko'rilgan qismi: <b>{res['avg_view_pct']}%</b> ({res['avg_view_sec']} s)"
                          f"   👥 Yangi obunachi: {res['subs_gained']}")
+        if res.get("shorts_feed_pct") is not None:
+            lines.append(f"📲 Tasmadan kelgani: <b>{res['shorts_feed_pct']}%</b>")
         lines += ["", verdict]
         kb = None
         if good:

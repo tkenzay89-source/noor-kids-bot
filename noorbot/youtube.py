@@ -170,7 +170,7 @@ class YouTube:
         out = {"youtube_id": video_id, "title": v["snippet"]["title"],
                "published": published.isoformat(timespec="minutes"),
                "views": int(stats.get("viewCount", 0)), "likes": int(stats.get("likeCount", 0)),
-               "avg_view_sec": None, "avg_view_pct": None, "subs_gained": None}
+               "avg_view_sec": None, "avg_view_pct": None, "subs_gained": None, "shorts_feed_pct": None}
         try:
             r = self._analytics().reports().query(
                 ids="channel==MINE", startDate=published.date().isoformat(), endDate=date.today().isoformat(),
@@ -181,6 +181,16 @@ class YouTube:
                 out["avg_view_sec"], out["avg_view_pct"], out["subs_gained"] = row[0], round(row[1]), row[2]
         except Exception:
             log.exception("Video analitikasi olinmadi")
+        try:  # "Tasmadan kelgani": ko'rishlarning qancha qismi Shorts tasmasidan
+            r = self._analytics().reports().query(
+                ids="channel==MINE", startDate=published.date().isoformat(), endDate=date.today().isoformat(),
+                metrics="views", dimensions="insightTrafficSourceType", filters=f"video=={video_id}").execute()
+            rows = r.get("rows") or []
+            total = sum(row[1] for row in rows)
+            if total:
+                out["shorts_feed_pct"] = round(sum(row[1] for row in rows if row[0] == "SHORTS") * 100 / total)
+        except Exception:
+            log.exception("Trafik manbalari olinmadi")
         return out
 
     # ---------- statistika ----------
